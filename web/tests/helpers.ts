@@ -11,7 +11,7 @@ export const P = "/repo/.local/local-projects/p";
 
 export const thread = (id: string, over: Partial<ListedThread> = {}): ListedThread => ({
   id, title: `${id} の題名`, model: null, startedAt: "2026-12-05T00:00:00Z", tab: "要対応", group: "あなた待ち", terminal: null, status: null,
-  summary: "", ...over,
+  summary: "", report: null, question: null, questionText: null, choices: null, questionPending: false, opensDetail: true, ...over,
 });
 
 export const listing = (threads: ListedThread[], project = P): Listing => ({

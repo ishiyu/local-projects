@@ -2,16 +2,30 @@
 
 // pj ls --json の一覧のうち、この画面が読む項目（中核の core/src/bin/pj-ls.ts が出す形）。
 // 中核は形の型を export していないので、TUI（tui/src/lib/screen.ts）と同じくここに書く
+// 最後の報告。項目は status.json に欠けていても消えずに null で届く
+export type Report = { status: string | null; at: string | null; summary: string | null; detail: string | null; contextTokens: number | null };
+
 export type ListedThread = {
   id: string;
   title: string | null;
   model: string | null;
   startedAt: string | null;
+  // どのタブ・見出しに入れるかは pj ls が決める。画面は判定しない
   tab: string;
   group: string;
   terminal: string | null;
   status: string | null;
   summary: string;
+  report: Report | null;
+  // 質問の題名と全文（質問が無ければ null）
+  question: string | null;
+  questionText: string | null;
+  // 質問の選択肢（見出しが無ければ空の並び、質問が無ければ null）
+  choices: { key: string; name: string }[] | null;
+  // thread が needs-you・blocked を報告し、coordinator が質問をまだ書いていない行で真
+  questionPending: boolean;
+  // 行を押したときに詳細を開くか（偽なら thread の画面を開く行）
+  opensDetail: boolean;
 };
 
 export type Listing = {
