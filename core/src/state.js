@@ -527,6 +527,10 @@ export const VIEWER_FILE = ".config/local-projects/herdr-viewer.txt";
 // VIEWER_FILE の中身から、thread の画面を開く mod の名前を返す。`#` から後ろと空行は読まず、最初の 1 行を使う。
 // ファイルが無い（null）・中身が無い・mod の名前の形でないときは null（Herdr の画面を重ねて開く terminal.peek のままにする）。
 // host の hc 版（host/src/herdr/host.ts の viewerMod）も同じ読み方をする
+/**
+ * @param {string | null | undefined} text
+ * @returns {string | null}
+ */
 export function viewerModOf(text) {
   for (const raw of (text ?? "").split("\n")) {
     const line = raw.replace(/#.*$/, "").trim();
