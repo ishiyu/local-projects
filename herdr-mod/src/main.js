@@ -7,7 +7,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import { terminals, props, run, theme, readTextFile, openOverlay, home, watchFolder, exec } from "herdr";
 import * as fs from "fs/promises";
-import { GROUPS, TABS, threadIdsOf, threadOf, tabOf, tabColorOf, tabCountsOf, tabLabel, rowsOf, signatureOf, unreadThreadIds, threadsChanged, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, readPolicyText, policyCount, policyLabel, age, hasQuestion, isQuestionPending, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, textKey } from "./state.js";
+import { GROUPS, TABS, threadIdsOf, threadOf, tabOf, tabColorOf, tabCountsOf, tabLabel, rowsOf, signatureOf, unreadThreadIds, threadsChanged, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, readPolicyText, policyCount, policyLabel, age, hasQuestion, isQuestionPending, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, textKey, VIEWER_FILE, viewerModOf } from "./state.js";
 import { choicesOf, withChoice, answerLine, answerStateFor, submitNewlineAt, isSendingFor, answerDraftFor } from "./answer.js";
 import { sectionsOf, inlineCodeRanges, recommendedOf, choiceHeadingRanges } from "./question-view.js";
 import { UmbrellaOverview } from "./umbrella-view.js";
@@ -309,7 +309,18 @@ export default class ProjectThreads extends View {
       })
       .child(label);
 
-    const peek = (terminal) => run("terminal.peek", { terminal: terminal.address });
+    // thread の画面を開く。user が VIEWER_FILE に mod の名前を書いていれば、その mod を terminal の番号を props に付けて重ねて開き、
+    // 書いていなければ Herdr の terminal.peek で画面を重ねて開く。押すたびに読むので、書き換えは開き直さなくても効く
+    const peek = (terminal, cx) => cx.spawn(async () => {
+      let viewer = null;
+      try {
+        viewer = viewerModOf(await readTextFile(`${home()}/${VIEWER_FILE}`));
+      } catch {
+        // 読めないときは、書いていないときと同じにする
+      }
+      if (viewer === null) run("terminal.peek", { terminal: terminal.address });
+      else openOverlay({ mod: viewer, kind: "dialog", width: 0.92, height: 0.9, props: { terminal: terminal.address } });
+    });
     const openDetail = (thread, cx) => {
       this.detail = { id: thread.id, want: "question", sawQuestion: false };
       // 同じ thread を開き直したときは、書きかけの答えを残す。別の thread から戻ったときは、送信中か送れなかった答えを戻す
@@ -352,7 +363,7 @@ export default class ProjectThreads extends View {
         })
         .when(detailFirst || terminal !== null, (el) => el.cursor_pointer().on_click((_e, cx) => {
           if (detailFirst) openDetail(thread, cx);
-          else peek(terminal);
+          else peek(terminal, cx);
         }))
         .child(h_flex().gap(6).items_center()
           .child(div().flex_none().text_color(t.dim).child(thread.id))
@@ -365,7 +376,7 @@ export default class ProjectThreads extends View {
           .when(hovered, (el) => el
             // 押したときに開かなかった側（画面か詳細）を、ボタンで開けるようにする
             .child(detailFirst
-              ? button(`peek-${thread.id}`, "画面", () => peek(terminal))
+              ? button(`peek-${thread.id}`, "画面", (cx) => peek(terminal, cx))
               : button(`detail-${thread.id}`, "詳細", (cx) => openDetail(thread, cx)))
             .child(button(`keep-${thread.id}`, "タブで開く", () => run("terminal.keep", { terminal: terminal.address, place: "tab" })))
             .child(button(`kill-${thread.id}`, "停止", () => openOverlay({
@@ -486,7 +497,7 @@ export default class ProjectThreads extends View {
           }))
           .child(div().flex_none().text_color(t.dim).child(thread.id))
           .child(div().flex_1().min_w(0).truncate().text_color(terminal === null ? t.muted : t.foreground).child(thread.title))
-          .when(terminal !== null, (el) => el.child(button("detail-peek", "画面", () => peek(terminal)))),
+          .when(terminal !== null, (el) => el.child(button("detail-peek", "画面", (cx) => peek(terminal, cx)))),
         h_flex().flex_none().px(8).pb(4).gap(4).items_center()
           .when(question, (el) => el.child(pill("detail-question", "質問", kind === "question", () => { d.want = "question"; })))
           .when(report || !question, (el) => el.child(pill("detail-report", reportLabel, kind !== "question", () => { d.want = "report"; })))

@@ -10530,6 +10530,21 @@ test_pj_attach_opens_live_thread_terminal() {
   logged '["hc","attach","t901"]'
 }
 
+# user が thread の画面を開く mod を選んでいれば（~/.config/local-projects/herdr-viewer.txt）、Herdr アプリの terminal の中の
+# pj attach は hc attach の代わりに、その mod のタブに開く。Herdr アプリの terminal の外では hc attach のまま
+test_pj_attach_opens_viewer_mod_inside_herdr_app() {
+  make_project
+  pj_thread t001 t901
+  live_terminal t901 idle
+  mkdir -p "$XDG_CONFIG_HOME/local-projects"
+  echo my-chat > "$XDG_CONFIG_HOME/local-projects/herdr-viewer.txt"
+  HERDR_SESSION=s1 "$BIN/pj" attach "$PROJECT" t001 > /dev/null || ng "pj attach が失敗"
+  logged '["herdr-app","do","tab.new","--name","my-chat · t901","--mod","my-chat","--props","{\"terminal\":\"t901\"}"]'
+  not_logged '["hc","attach","t901"]'
+  "$BIN/pj" attach "$PROJECT" t001 || ng "Herdr アプリの外の pj attach が失敗"
+  logged '["hc","attach","t901"]'
+}
+
 test_pj_attach_fails_without_thread_or_live_terminal() {
   make_project
   fails "$BIN/pj" attach "$PROJECT" t001
@@ -10940,6 +10955,17 @@ test_herdr_open_overview_opens_or_selects_tab() {
   out="$("$HERDR_DIR/open-overview" "$PROJECT" demo)" || ng "open-overview が失敗"
   eq "開いていたタブ「進み具合 · demo」を選びました" "$out" "開いていたときの出力"
   logged '["herdr-app","do","tab.select","--id","tbM"]'
+}
+
+test_herdr_open_viewer_opens_or_selects_tab() {
+  local out
+  out="$("$HERDR_DIR/open-viewer" my-chat t901)" || ng "open-viewer が失敗"
+  eq "タブ「my-chat · t901」に開きました" "$out" "出力"
+  logged '["herdr-app","do","tab.new","--name","my-chat · t901","--mod","my-chat","--props","{\"terminal\":\"t901\"}"]'
+  echo '{"spaces":[{"tabs":[{"id":"tbV","name":"my-chat · t901","terminals":[]}]}]}' > "$STUB_STATE/ls.json"
+  out="$("$HERDR_DIR/open-viewer" my-chat t901)" || ng "open-viewer が失敗"
+  eq "開いていたタブ「my-chat · t901」を選びました" "$out" "開いていたときの出力"
+  logged '["herdr-app","do","tab.select","--id","tbV"]'
 }
 
 # --- herdr-mod/install.sh（一覧の mod を Herdr アプリの mods に置く）

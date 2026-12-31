@@ -10,6 +10,21 @@ thread の記録（`threads/<id>/thread.json`・`status.json`）と terminal の
 選んだタブの thread を見出しごとに、id・題名・モデル・最後の報告の時点の context の大きさ（例 `150k`）・最新の報告の要約を並べる。
 thread が needs-you・blocked を報告してから coordinator が質問のファイル（`question.md`）を書くまでの行（判定は `state.js` の `isQuestionPending`）には、「質問」の印と同じ位置（id の後、題名の前）に「質問を準備中」を目立たない色（`t.muted`）で出す。まだ答えるものが無いので、2 行目（報告の要約）・押して開くもの・上の「質問 N」の件数は質問の無い行のまま変えない（件数は答えられる質問の数）。
 行を押すと、あなた待ち・行き詰まりと止まった thread は pane の中で質問か最後の報告を開き（[questions.md](questions.md) の「local projects の質問」）、ほかの thread は画面を重ねて開く（`terminal.peek`）。
+
+### thread の画面を開く mod
+
+thread の画面を、Herdr の terminal の画面の代わりに、user が選んだ mod で開ける（claude の会話をチャットの画面で描く mod など）。
+`~/.config/local-projects/herdr-viewer.txt` に、mod の名前（`~/.config/herdr-app/mods/` のフォルダの名前）を 1 行で書く。`#` から後ろと空行は読まず、最初の 1 行を使う。
+
+```
+my-chat
+```
+
+- 一覧の行と「画面」のボタンは、`terminal.peek` の代わりに、その mod を window に重ねて開く（`openOverlay`。dialog、幅 92%・高さ 90%）。押すたびにファイルを読むので、書き換えは一覧を開き直さなくても効く
+- `pj attach` は、Herdr アプリの terminal の中なら、その mod のタブに開く（[入口 `pj`](pj.md)）
+- mod には thread の terminal の番号を props の `terminal` で渡す。mod の側は、その番号の terminal を描く
+- ファイルが無い・中身が無い・名前が mod の名前の形（英小文字・数字・`-`）でないときは、これまでどおり terminal の画面を開く。名前の mod が入っているかは確かめない
+- 「タブで開く」（`terminal.keep`）は、この設定に依らず terminal の画面をタブにする
 行の上のボタンで、押して開かない側（画面か詳細）を開く・タブに出す・停止する。
 一覧は thread の起動と報告のたびに描き直す。
 

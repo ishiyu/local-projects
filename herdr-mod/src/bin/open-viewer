@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# thread の terminal の画面を、user が選んだ mod（~/.config/local-projects/herdr-viewer.txt の名前）で新しいタブに開く。
+# 開いていればそのタブを選ぶ。mod には terminal の番号を props { terminal } で渡す。
+# host の hc 版の hostAttach（pj attach）が、Herdr アプリの terminal の中で動いているときだけ呼ぶ。
+#
+# usage: open-viewer <mod の名前> <thread の terminal>
+# shellcheck disable=SC1010  # herdr-app の do はサブコマンドで、シェルの do ではない
+set -euo pipefail
+
+if [[ $# -ne 2 ]]; then
+  echo "usage: $0 <mod の名前> <thread の terminal>" >&2
+  exit 1
+fi
+MOD="$1"
+TERMINAL="$2"
+
+# タブは名前で見つける（herdr-app ls はタブの props を出さない）。mod だけのタブは terminal を持たないので、
+# 同じ名前の terminal のタブ（user が手で付けた名前）と取り違えない
+TAB_NAME="$MOD · $TERMINAL"
+TAB_ID="$(herdr-app ls | jq -r --arg name "$TAB_NAME" \
+  'first(.spaces[].tabs[] | select(.name == $name and (.terminals | length) == 0) | .id) // empty')"
+if [[ -n "$TAB_ID" ]]; then
+  herdr-app do tab.select --id "$TAB_ID" >/dev/null
+  echo "開いていたタブ「${TAB_NAME}」を選びました"
+else
+  herdr-app do tab.new --name "$TAB_NAME" --mod "$MOD" \
+    --props "$(jq -nc --arg terminal "$TERMINAL" '{terminal: $terminal}')" >/dev/null
+  echo "タブ「${TAB_NAME}」に開きました"
+fi
