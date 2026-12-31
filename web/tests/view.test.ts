@@ -3,12 +3,13 @@ import assert from "node:assert/strict";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { detailTextOf, projectLabels, projectName, rowViewOf } from "../src/client/rows.ts";
-import { applyConnection, applyMessage, INITIAL, selectRow, selectTab, setDraft, startSend, rowKey, rowsOf, type Row, type State } from "../src/client/store.ts";
+import { applyConnection, applyMessage, closeAttachment, INITIAL, openAttachment, selectRow, selectTab, setDraft, startSend, rowKey, rowsOf, viewedAttachment, type Row, type State } from "../src/client/store.ts";
 import { App, Markdown, sectionsOf, tabCountsOf } from "../src/client/view.ts";
-import { P, Q, listing, thread } from "./helpers.ts";
+import { applyKey } from "../src/client/keys.ts";
+import { P, Q, attachment, listing, thread } from "./helpers.ts";
 
 const NOW = Date.parse("2026-12-05T03:00:00Z");
-const on = { selectTab: () => {}, selectRow: () => {}, setDraft: () => {}, choose: () => {}, send: () => {} };
+const on = { selectTab: () => {}, selectRow: () => {}, setDraft: () => {}, choose: () => {}, send: () => {}, openAttachment: () => {}, closeAttachment: () => {} };
 const QUESTION = [
   "# どちらの並びにするか", "", "## 決まっていないこと（聞きたいこと）", "", "並びを決めたい。", "", "## 選択肢", "", "### A: 右", "", "- 得るもの: 幅を使える", "",
   "### B: 下", "", "- 得るもの: 狭い画面で読める", "", "## 決めないと何がいつ起きるか", "", "t004 が止まったままになる。", "", "## 事実と根拠", "",
@@ -225,4 +226,71 @@ test("質問の文の中の HTML は、タグとして入れずに文字のま�
   assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
   assert.match(html, /<a href="https:\/\/example\.com\/a" target="_blank" rel="noopener noreferrer">文書<\/a>/);
   assert.ok(!html.includes('href="javascript'));
+});
+
+// 質問のある t004 に添付を 3 つ（HTML・画像・そのほか）、質問の無い t005 に 1 つ付けた一覧
+function withAttachments(): State {
+  const files = [attachment("chart.png", "image"), attachment("data.zip", "file"), attachment("report.html", "html", "2026-12-05T02:00:00.000Z")];
+  const list = threads.map((t) => (t.id === "t004" ? { ...t, attachments: files } : t.id === "t005" ? { ...t, attachments: [attachment("log.html", "html")] } : { ...t, attachments: [] }));
+  let state = applyMessage(applyConnection(INITIAL, true), { type: "projects", projects: [Q, P] });
+  state = applyMessage(state, { type: "listing", project: P, listing: listing(list) });
+  return selectRow(state, rowKey(P, "t004"));
+}
+
+test("添付のある行を選ぶと、添付の名前と種類が並ぶ。添付の無い行と、添付の項目を出さない古い一覧では出さない", () => {
+  const html = render(withAttachments());
+  assert.match(html, /<div class="attachments"><p class="label">添付<\/p><div class="attachment-list">/);
+  assert.equal(count(html, /<button type="button" class="attachment">/g), 3);
+  assert.match(html, /<span class="attachment-kind">HTML<\/span>report\.html<\/button>/);
+  assert.match(html, /<span class="attachment-kind">画像<\/span>chart\.png<\/button>/);
+  assert.match(html, /<span class="attachment-kind">ファイル<\/span>data\.zip<\/button>/);
+  assert.ok(!html.includes("<iframe"), "押すまでは開かない");
+  assert.ok(!render(selectRow(withAttachments(), rowKey(P, "t003"))).includes('class="attachments"'));
+  assert.ok(!render(selectRow(loaded(), rowKey(P, "t004"))).includes('class="attachments"'), "attachments の項目が無い一覧");
+});
+
+test("HTML の添付は、同じ画面の sandbox の枠の中に開く。パスは送らず、project の番号・thread の id・名前で指す。回答欄は残る", () => {
+  const state = openAttachment(withAttachments(), "report.html");
+  const viewed = viewedAttachment(state);
+  // P は、サーバーが送った並びの 2 番目（番号 1）
+  assert.equal(viewed?.url, "/attachment?project=1&thread=t004&name=report.html&v=2026-12-05T02%3A00%3A00.000Z");
+  assert.ok(!viewed?.url.includes("/repo/files") && !viewed?.url.includes("%2Frepo"), "URL にファイルのパスを入れない");
+  const html = render(state);
+  assert.match(html, /<iframe class="viewer-frame" src="\/attachment\?project=1&amp;thread=t004&amp;name=report\.html&amp;v=[^"]+" sandbox="allow-scripts" referrerPolicy="no-referrer" title="report\.html"><\/iframe>/);
+  assert.ok(!/sandbox="[^"]*allow-same-origin/.test(html), "枠を、このサーバーと同じ origin として扱わせない");
+  assert.match(html, /<button type="button" class="viewer-close">← 戻る<\/button><span class="viewer-name">report\.html<\/span><a href="[^"]+" target="_blank" rel="noopener noreferrer">別のタブで開く<\/a>/);
+  assert.ok(!html.includes('class="card"'), "開いている間は、カードの場所に添付を出す");
+  assert.match(html, /<form class="answer">/, "回答欄は残る");
+  assert.match(html, /<textarea aria-label="t004 への答え"/);
+});
+
+test("画像の添付は画像として、そのほかのファイルは開かずにリンクを出す", () => {
+  const image = render(openAttachment(withAttachments(), "chart.png"));
+  assert.match(image, /<div class="viewer-image"><img src="\/attachment\?project=1&amp;thread=t004&amp;name=chart\.png&amp;v=[^"]+" alt="chart\.png"\/><\/div>/);
+  assert.ok(!image.includes("<iframe"));
+  const file = render(openAttachment(withAttachments(), "data.zip"));
+  assert.ok(!file.includes("<iframe") && !file.includes("<img"));
+  assert.match(file, />別のタブで開く・保存する<\/a>/);
+  assert.match(file, /この種類のファイルは、ここでは開けません/);
+});
+
+test("開いた添付は、Esc か「戻る」で閉じる。行を替えたとき・その添付が一覧から消えたときも閉じる。書き直されたら URL が変わる", () => {
+  const opened = openAttachment(withAttachments(), "report.html");
+  assert.equal(opened.viewing, "report.html");
+  assert.equal(openAttachment(withAttachments(), "nothing.html").viewing, null, "無い名前は開かない");
+  assert.equal((applyKey(opened, { key: "Escape" }) as State).viewing, null);
+  assert.equal(applyKey(withAttachments(), { key: "Escape" }), null, "開いていなければ Esc を扱わない");
+  assert.equal(applyKey(opened, { key: "Escape" }, true), null, "入力欄で打っている間は扱わない（入力欄が自分で一覧へ戻る）");
+  assert.equal(closeAttachment(opened).viewing, null);
+  // 行を替える（次の行も同じ名前の添付を持っていても閉じる）
+  assert.equal(selectRow(opened, rowKey(P, "t005")).viewing, null);
+  assert.equal((applyKey(opened, { key: "ArrowDown" }) as State).viewing, null);
+  assert.equal(selectRow(opened, rowKey(P, "t004")).viewing, "report.html", "同じ行を選び直しても閉じない");
+  // 一覧が届いても、添付が残っていれば開いたまま。書き直されると URL（v）が変わる
+  const list = (files: ReturnType<typeof attachment>[]) => listing(threads.map((t) => (t.id === "t004" ? { ...t, attachments: files } : t)));
+  const rewritten = applyMessage(opened, { type: "listing", project: P, listing: list([attachment("report.html", "html", "2026-12-06T00:00:00.000Z")]) });
+  assert.equal(rewritten.viewing, "report.html");
+  assert.notEqual(viewedAttachment(rewritten)?.url, viewedAttachment(opened)?.url);
+  // 消えたら閉じる
+  assert.equal(applyMessage(opened, { type: "listing", project: P, listing: list([attachment("chart.png", "image")]) }).viewing, null);
 });

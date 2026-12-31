@@ -5,6 +5,10 @@
 // 最後の報告。項目は status.json に欠けていても消えずに null で届く
 export type Report = { status: string | null; at: string | null; summary: string | null; detail: string | null; contextTokens: number | null };
 
+// thread が user に見せるために置いたファイル（中核が threads/<id>/attachments/ の直下から拾う）。path は絶対パス。
+// kind は中核が名前の拡張子で決めた種類。modifiedAt は最後に書かれた時刻（同じ名前での書き直しを、この値の違いで知る）
+export type Attachment = { name: string; path: string; kind: "html" | "image" | "file"; size: number; modifiedAt: string };
+
 export type ListedThread = {
   id: string;
   title: string | null;
@@ -26,6 +30,8 @@ export type ListedThread = {
   questionPending: boolean;
   // 行を押したときに詳細を開くか（偽なら thread の画面を開く行）
   opensDetail: boolean;
+  // 添付（名前の順。無ければ空の並び）。この項目を出さない古い中核では undefined
+  attachments?: Attachment[];
 };
 
 export type Listing = {

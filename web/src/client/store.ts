@@ -3,7 +3,7 @@
 
 import { answerLine, answerStateFor, withChoice } from "../../../core/src/answer.js";
 import { TABS } from "../../../core/src/state.js";
-import type { Listing, ListedThread, ServerMessage } from "../shared/protocol.ts";
+import type { Attachment, Listing, ListedThread, ServerMessage } from "../shared/protocol.ts";
 
 export type ProjectState = { listing: Listing | null; error: string };
 
@@ -18,6 +18,8 @@ export type State = {
   tab: string;
   // 選んでいる行（rowKey）。行が無ければ null
   selected: string | null;
+  // 開いている添付の名前（選んでいる行の添付）。開いていなければ null。行を替えると閉じる
+  viewing: string | null;
   // 回答欄に書きかけの文（rowKey ごと。行を替えても残す）
   drafts: Record<string, string>;
   // 答えの送信の状態（rowKey ごと）
@@ -31,7 +33,7 @@ export type Answer =
   | { id: string; kind: "sent"; text: ""; at: number; question: string | null }
   | { id: string; kind: "error"; text: string; value: string };
 
-export const INITIAL: State = { connected: false, connectionError: "", projects: {}, tab: TABS[0], selected: null, drafts: {}, answers: {} };
+export const INITIAL: State = { connected: false, connectionError: "", projects: {}, tab: TABS[0], selected: null, viewing: null, drafts: {}, answers: {} };
 
 // 行の見分け。thread の id は project ごとの番号で、project をまたぐと重なるので、project のフォルダと組にする
 export function rowKey(project: string, id: string): string {
@@ -55,11 +57,15 @@ export function selectedRow(state: State): Row | null {
   return rowsOf(state).find((row) => row.key === state.selected) ?? null;
 }
 
-// 選んでいる行がいまのタブに無ければ、先頭の行を選ぶ（行が無ければ選ばない）。TUI と同じ
+// 選んでいる行がいまのタブに無ければ、先頭の行を選ぶ（行が無ければ選ばない）。TUI と同じ。
+// 開いている添付は、行が替わるか、その添付が一覧から消えたら閉じる
 function settled(state: State): State {
   const rows = rowsOf(state);
-  if (rows.some((row) => row.key === state.selected)) return state;
-  return { ...state, selected: rows[0]?.key ?? null };
+  const row = rows.find((r) => r.key === state.selected) ?? rows[0];
+  const selected = row?.key ?? null;
+  const viewing = selected === state.selected && (row?.thread.attachments ?? []).some((a) => a.name === state.viewing) ? state.viewing : null;
+  if (selected === state.selected && viewing === state.viewing) return state;
+  return { ...state, selected, viewing };
 }
 
 export function applyMessage(state: State, message: ServerMessage, now = Date.now()): State {
@@ -104,11 +110,39 @@ export function moveRow(state: State, delta: number): State {
   const rows = rowsOf(state);
   if (rows.length === 0) return state;
   const at = Math.max(0, rows.findIndex((row) => row.key === state.selected));
-  return { ...state, selected: rows[Math.min(rows.length - 1, Math.max(0, at + delta))].key };
+  return selectRow(state, rows[Math.min(rows.length - 1, Math.max(0, at + delta))].key);
 }
 
+// 行を選ぶ。行が替わったら、開いている添付を閉じる
 export function selectRow(state: State, key: string): State {
-  return rowsOf(state).some((row) => row.key === key) ? { ...state, selected: key } : state;
+  if (key === state.selected || !rowsOf(state).some((row) => row.key === key)) return state;
+  return { ...state, selected: key, viewing: null };
+}
+
+// 選んでいる行の添付を開く。その名前の添付が無ければ何もしない
+export function openAttachment(state: State, name: string): State {
+  return settled({ ...state, viewing: name });
+}
+
+export function closeAttachment(state: State): State {
+  return state.viewing === null ? state : { ...state, viewing: null };
+}
+
+// 開いている添付と、それを配る URL。開いていなければ null
+export function viewedAttachment(state: State): { row: Row; attachment: Attachment; url: string } | null {
+  const row = selectedRow(state);
+  const attachment = (row?.thread.attachments ?? []).find((a) => a.name === state.viewing);
+  if (row === null || attachment === undefined) return null;
+  return { row, attachment, url: attachmentUrl(state, row, attachment) };
+}
+
+// 添付を配る口の URL。パスは送らず、project の番号（サーバーが送った並びでの位置）・thread の id・添付の名前で指す。
+// v は書かれた時刻。同じ名前で書き直されると URL が変わり、開いている枠が読み直す
+export function attachmentUrl(state: State, row: Row, attachment: Attachment): string {
+  const query = new URLSearchParams({
+    project: String(Object.keys(state.projects).indexOf(row.project)), thread: row.thread.id, name: attachment.name, v: attachment.modifiedAt,
+  });
+  return `/attachment?${query}`;
 }
 
 // その行に出してよい送信の状態。送れた状態は、送ったときの質問の文がいまと同じあいだだけ出す（中核の answerStateFor の決まり）

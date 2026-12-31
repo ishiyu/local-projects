@@ -1108,6 +1108,17 @@ test_prompts_ask_with_needs_you() {
     ng "thread の prompt に、質問は needs-you で報告する決まりが無い"
 }
 
+# user に見せるファイル（添付）は作業フォルダの attachments/ に置く。ブラウザの一覧（pj ls --json の attachments）がそこを出す。
+# 添付が出ない一覧もあるので、要点は文にも書かせる
+test_prompts_tell_where_to_put_attachments() {
+  grep -qF '作業フォルダの `attachments/` の直下にファイルで置く' "$(expanded_template thread.md)" ||
+    ng "thread の prompt に、添付の置き場が無い"
+  grep -qF '添付にした内容の要点は report.md にも書く' "$(expanded_template thread.md)" ||
+    ng "thread の prompt に、要点を report.md にも書く決まりが無い"
+  grep -qF '質問の本文で `attachments/<ファイルの名前>` を挙げる' "$(expanded_template coordinator.md)" ||
+    ng "coordinator の prompt に、質問から添付を指す書き方が無い"
+}
+
 # user の決まりに worktree の作り方があればそれに従い、失敗しても git worktree add で作り直さない。
 # 作り方を 1 つに決めつけると、決まりのスクリプトを飛ばして作られる。名前は coordinator の取り込みと cleanup が当てにする
 test_prompts_follow_user_worktree_rule() {
@@ -10145,21 +10156,21 @@ test_pj_ls_json_lists_threads_with_tabs() {
     tabs: {"要対応": 2, "作業中": 2, "待ち": 0, "対応完了": 2}, threads: [
       {id: "t002", title: "題 t002", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "要対応", group: "許可待ち", terminal: "t902",
        status: "blocked", summary: "", report: null, question: "どちらで進めるか",
-       questionText: "<!-- 選択肢を書く -->\n# どちらで進めるか\n\n本文\n", choices: [], questionPending: false, opensDetail: false},
+       questionText: "<!-- 選択肢を書く -->\n# どちらで進めるか\n\n本文\n", choices: [], questionPending: false, opensDetail: false, attachments: []},
       {id: "t008", title: "題 t008", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "要対応", group: "あなた待ち", terminal: "t908",
        status: "idle", summary: "聞きたいことがある",
        report: {status: "needs-you", at: "2026-12-01T03:00:00Z", summary: "聞きたいことがある", detail: null, contextTokens: null},
-       question: null, questionText: null, choices: null, questionPending: true, opensDetail: true},
+       question: null, questionText: null, choices: null, questionPending: true, opensDetail: true, attachments: []},
       {id: "t007", title: "題 t007", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "作業中", group: "作業中", terminal: "t907",
-       status: "working", summary: "", report: null, question: null, questionText: null, choices: null, questionPending: false, opensDetail: false},
+       status: "working", summary: "", report: null, question: null, questionText: null, choices: null, questionPending: false, opensDetail: false, attachments: []},
       {id: "t001", title: "題 t001", model: "opus", startedAt: "2026-12-01T00:00:00Z", tab: "作業中", group: "作業中", terminal: "t901",
-       status: "working", summary: "", report: null, question: null, questionText: null, choices: null, questionPending: false, opensDetail: false},
+       status: "working", summary: "", report: null, question: null, questionText: null, choices: null, questionPending: false, opensDetail: false, attachments: []},
       {id: "t004", title: "題 t004", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "対応完了", group: "報告済み", terminal: "t904",
        status: "idle", summary: "終えた",
-       report: {status: "done", at: "2026-12-01T02:00:00Z", summary: "終えた", detail: null, contextTokens: null}, question: null, questionText: null, choices: null, questionPending: false, opensDetail: false},
+       report: {status: "done", at: "2026-12-01T02:00:00Z", summary: "終えた", detail: null, contextTokens: null}, question: null, questionText: null, choices: null, questionPending: false, opensDetail: false, attachments: []},
       {id: "t003", title: "題 t003", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "対応完了", group: "停止", terminal: null,
        status: null, summary: "最後の報告 done: 直した",
-       report: {status: "done", at: "2026-12-01T01:00:00Z", summary: "直した", detail: "/d/r.md", contextTokens: 5}, question: null, questionText: null, choices: null, questionPending: false, opensDetail: true}]}')" \
+       report: {status: "done", at: "2026-12-01T01:00:00Z", summary: "直した", detail: "/d/r.md", contextTokens: 5}, question: null, questionText: null, choices: null, questionPending: false, opensDetail: true, attachments: []}]}')" \
     "$(jq -Sc . <<<"$out")" "pj ls --json"
   logged '["hc","ls","--json"]'
   not_logged '"get","t905"'
@@ -10279,6 +10290,30 @@ test_pj_ls_json_lists_question_choices() {
   eq '[{"key":"A","name":"順に実装する"},{"key":"B","name":"まとめて実装する"}]' "$(jq -c '.threads[0].choices' <<<"$out")" "choices"
 }
 
+# thread が threads/<id>/attachments/ の直下に置いたファイルを、名前の順に添付として出す（名前・絶対パス・種類・大きさ・書かれた時刻）。
+# 下のフォルダと . で始まる名前は出さない。添付の無い thread は空の並び
+test_pj_ls_json_lists_attachments() {
+  make_project
+  pj_thread t001 t901
+  pj_thread t002 t902
+  mkdir -p "$PROJECT/threads/t001/attachments/sub"
+  printf '<h1>report</h1>' > "$PROJECT/threads/t001/attachments/report.html"
+  printf 'png' > "$PROJECT/threads/t001/attachments/chart.png"
+  printf 'a,b\n' > "$PROJECT/threads/t001/attachments/data.csv"
+  printf 'x' > "$PROJECT/threads/t001/attachments/.hidden"
+  printf 'x' > "$PROJECT/threads/t001/attachments/sub/inner.html"
+  local out
+  out="$(pj_ls "$PROJECT" --json)" || ng "pj ls が失敗"
+  eq "$(jq -cn --arg d "$PROJECT/threads/t001/attachments" '[
+      {name: "chart.png", path: "\($d)/chart.png", kind: "image", size: 3},
+      {name: "data.csv", path: "\($d)/data.csv", kind: "file", size: 4},
+      {name: "report.html", path: "\($d)/report.html", kind: "html", size: 15}]')" \
+    "$(jq -c '.threads[] | select(.id == "t001") | .attachments | map(del(.modifiedAt))' <<<"$out")" "t001 の添付"
+  [[ "$(jq -r '.threads[] | select(.id == "t001") | .attachments[0].modifiedAt' <<<"$out")" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$ ]] || ng "modifiedAt の形"
+  eq '[]' "$(jq -c '.threads[] | select(.id == "t002") | .attachments' <<<"$out")" "添付の無い thread"
+  eq 1 "$(jq .version <<<"$out")" "項目を足しただけなので version は上げない"
+}
+
 # status.json に欠けた項目があっても、report の項目を消さずに null で出す
 test_pj_ls_json_keeps_missing_report_fields_as_null() {
   make_project
@@ -10386,6 +10421,34 @@ test_pj_ls_watch_prints_listing_when_changed() {
   eq "$n" "$(jq -c . "$T/watch.out" | wc -l | tr -d ' ')" "JSON の数"
   not_logged '"get"'
   not_logged '["hc","ls"'
+  stop_ls_watch
+}
+
+# 添付が足された・同じ名前で書き直された・消されたら、1 行出す（書き直しは modifiedAt の違いで出る）。添付に変化が無ければ出さない
+test_pj_ls_watch_prints_listing_when_attachments_change() {
+  make_project
+  pj_thread t001 t901
+  live_terminal t901 working
+  start_ls_watch
+  wait_lines "$T/watch.out" 1
+  eq '[]' "$(head -n 1 "$T/watch.out" | jq -c '.threads[0].attachments')" "最初は添付なし"
+  local n
+  # 足す
+  mkdir -p "$PROJECT/threads/t001/attachments"
+  printf 'v1' > "$PROJECT/threads/t001/attachments/report.html"
+  wait_last '.threads[0].attachments | map(.name) == ["report.html"]'
+  # 同じ名前で書き直す。書いた時刻を先へ進め、その時刻の行が出るまで待つ（書き込みと時刻の変更で 2 行出ることがある。
+  # 時刻は手元の時間帯で付くので、日付は前後 1 日を受ける）
+  printf 'v2 rewritten' > "$PROJECT/threads/t001/attachments/report.html"
+  touch -t 203001011200 "$PROJECT/threads/t001/attachments/report.html"
+  wait_last '.threads[0].attachments[0] | .size == 12 and (.modifiedAt | test("^(2029-12-31|2030-01-0[12])T"))'
+  # 添付に変化が無い間は出さない
+  n="$(watch_lines)"
+  /bin/sleep 1
+  eq "$n" "$(watch_lines)" "添付に変化が無いときの行数"
+  # 消す
+  rm "$PROJECT/threads/t001/attachments/report.html"
+  wait_last '.threads[0].attachments == []'
   stop_ls_watch
 }
 

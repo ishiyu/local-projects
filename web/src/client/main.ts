@@ -4,7 +4,7 @@ import { createElement as h, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { connect, type Connection } from "./connection.ts";
 import { answerKey, applyKey } from "./keys.ts";
-import { applyConnection, applyMessage, canSend, chooseChoice, INITIAL, rowsOf, selectRow, selectTab, setDraft, startSend, type State } from "./store.ts";
+import { applyConnection, applyMessage, canSend, chooseChoice, closeAttachment, INITIAL, openAttachment, rowsOf, selectRow, selectTab, setDraft, startSend, type State } from "./store.ts";
 import { App } from "./view.ts";
 import "./styles.css";
 
@@ -22,11 +22,12 @@ function isOtherButton(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && target.tagName === "BUTTON" && !target.classList.contains("row");
 }
 
+// 回答欄へ移る。フォーカスはすぐ移し（続けて打った字を取りこぼさない）、入れた記号が描かれてから、文の末尾へ移る
 function focusAnswer(): void {
   const box = document.querySelector<HTMLTextAreaElement>(".answer textarea");
   if (box === null) return;
   box.focus();
-  box.setSelectionRange(box.value.length, box.value.length);
+  setTimeout(() => box.setSelectionRange(box.value.length, box.value.length), 0);
 }
 
 // 送った通と結果を突き合わせる値（秘密ではない。https でない所では crypto.randomUUID が無いので使わない）
@@ -64,8 +65,7 @@ function Root() {
         event.preventDefault();
         const key = current.current.selected as string;
         if (answer.choice !== null) update((s) => chooseChoice(s, key, answer.choice as string));
-        // 入れた記号が描かれてから、回答欄の末尾へ移る
-        setTimeout(focusAnswer, 0);
+        focusAnswer();
         return;
       }
       const next = applyKey(current.current, event, typing);
@@ -100,9 +100,11 @@ function Root() {
       setDraft: (key, value) => update((s) => setDraft(s, key, value)),
       choose: (key, choice) => {
         update((s) => chooseChoice(s, key, choice));
-        setTimeout(focusAnswer, 0);
+        focusAnswer();
       },
       send,
+      openAttachment: (name) => update((s) => openAttachment(s, name)),
+      closeAttachment: () => update((s) => closeAttachment(s)),
     },
   });
 }

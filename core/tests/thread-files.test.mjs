@@ -4,7 +4,7 @@ import * as fsPromises from "node:fs/promises";
 import { mkdtemp, mkdir, writeFile, rm, rename, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ThreadFiles, changeOf } from "../src/bin/thread-files.ts";
+import { ThreadFiles, attachmentKindOf, changeOf } from "../src/bin/thread-files.ts";
 
 async function project() {
   const dir = await mkdtemp(join(tmpdir(), "thread-files-"));
@@ -37,6 +37,9 @@ test("fs.watch のパスを読み直す対象にする", () => {
   assert.deepEqual(changeOf("t3/questions/20261205T000000Z.md"), { id: "t3", file: "question" });
   assert.equal(changeOf("t3/report.md"), null);
   assert.equal(changeOf("t3/reports/x.md"), null);
+  assert.deepEqual(changeOf("t3/attachments"), { id: "t3", file: "attachments" });
+  assert.deepEqual(changeOf("t3/attachments/report.html"), { id: "t3", file: "attachments" });
+  assert.equal(changeOf(".deleted/t3/attachments/report.html"), null);
   assert.equal(changeOf(".deleted/t3/question.md"), null);
   assert.deepEqual(changeOf(null), { sweep: true });
 });
@@ -289,6 +292,104 @@ test("threads/ が無ければ読み込みに失敗する（bin/open が作る�
     const files = new ThreadFiles(dir);
     await assert.rejects(files.loadAll(), { code: "ENOENT" });
     await assert.rejects(files.sweep(), { code: "ENOENT" });
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("添付の種類は名前の拡張子で決める（大文字小文字を区別しない。知らない拡張子と拡張子なしは file）", () => {
+  assert.equal(attachmentKindOf("report.html"), "html");
+  assert.equal(attachmentKindOf("REPORT.HTM"), "html");
+  assert.equal(attachmentKindOf("shot.PNG"), "image");
+  assert.equal(attachmentKindOf("a.b.svg"), "image");
+  assert.equal(attachmentKindOf("data.csv"), "file");
+  assert.equal(attachmentKindOf("README"), "file");
+  assert.equal(attachmentKindOf(".html"), "file");
+});
+
+test("attachments/ の直下のファイルを、名前の順に添付として返す。下のフォルダと . で始まる名前は出さず、無ければ空の並び", async () => {
+  const dir = await project();
+  try {
+    await thread(dir, "t1");
+    await thread(dir, "t2");
+    const a = join(dir, "threads", "t1", "attachments");
+    await mkdir(join(a, "sub"), { recursive: true });
+    await writeFile(join(a, "report.html"), "<h1>報告</h1>");
+    await writeFile(join(a, "chart.png"), "png");
+    await writeFile(join(a, ".DS_Store"), "x");
+    await writeFile(join(a, "sub", "inner.html"), "x");
+    const at = new Date("2026-12-05T01:02:03.000Z");
+    await utimes(join(a, "report.html"), at, at);
+    const files = new ThreadFiles(dir);
+    await files.loadAll();
+    assert.deepEqual(files.attachmentsOf("t1").map((x) => [x.name, x.kind, x.size]), [["chart.png", "image", 3], ["report.html", "html", 15]]);
+    assert.deepEqual(files.attachmentsOf("t1")[1], { name: "report.html", path: join(a, "report.html"), kind: "html", size: 15, modifiedAt: "2026-12-05T01:02:03.000Z" });
+    assert.deepEqual(files.attachmentsOf("t2"), []);
+    assert.deepEqual(files.attachmentsOf("t9"), []);
+    // 添付を読んでも、thread のファイルは余分に開かない（開くのは thread.json の 2 つだけ。添付の中身は開かない）
+    assert.equal(files.opened, 2);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("添付の出入りと、同じ名前での書き直しを知らせで拾う。何も変わっていなければ知らせない", async () => {
+  const dir = await project();
+  try {
+    await thread(dir, "t1");
+    let changes = 0;
+    const files = new ThreadFiles(dir, { onChange: () => changes++, recheckMs: 1 });
+    await files.loadAll();
+    const opened = files.opened;
+    const a = join(dir, "threads", "t1", "attachments");
+    // 足す
+    await mkdir(a);
+    await writeFile(join(a, "report.html"), "v1");
+    changes = 0;
+    await files.handleWatch("t1/attachments/report.html");
+    assert.deepEqual(files.attachmentsOf("t1").map((x) => x.name), ["report.html"]);
+    assert.equal(changes, 1);
+    // 何も変わっていない
+    await files.handleWatch("t1/attachments/report.html");
+    await files.sweep();
+    assert.equal(changes, 1);
+    // 同じ名前で書き直す（フォルダの stamp は変わらない）
+    const before = files.attachmentsOf("t1")[0].modifiedAt;
+    await writeFile(join(a, "report.html"), "v2 に書き直した");
+    await touch(join(a, "report.html"), 5);
+    await files.handleWatch("t1/attachments/report.html");
+    assert.notEqual(files.attachmentsOf("t1")[0].modifiedAt, before);
+    assert.equal(files.attachmentsOf("t1")[0].size, Buffer.byteLength("v2 に書き直した"));
+    assert.equal(changes, 2);
+    // 取りこぼした知らせは、周期的な見比べ（sweep）で拾う
+    await writeFile(join(a, "b.png"), "x");
+    await files.sweep();
+    assert.deepEqual(files.attachmentsOf("t1").map((x) => x.name), ["b.png", "report.html"]);
+    // 消す
+    await rm(join(a, "report.html"));
+    await files.handleWatch("t1/attachments/report.html");
+    assert.deepEqual(files.attachmentsOf("t1").map((x) => x.name), ["b.png"]);
+    await rm(a, { recursive: true });
+    await files.handleWatch("t1/attachments");
+    assert.deepEqual(files.attachmentsOf("t1"), []);
+    // 添付の知らせでは、thread のファイルを開かない
+    assert.equal(files.opened, opened);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("まだ読んでいない thread の添付の知らせでは、thread のファイルも一緒に読む", async () => {
+  const dir = await project();
+  try {
+    const files = new ThreadFiles(dir, { recheckMs: 1 });
+    await files.loadAll();
+    await thread(dir, "t1");
+    await mkdir(join(dir, "threads", "t1", "attachments"));
+    await writeFile(join(dir, "threads", "t1", "attachments", "a.html"), "x");
+    await files.handleWatch("t1/attachments/a.html");
+    assert.deepEqual(files.threads().map((t) => t.id), ["t1"]);
+    assert.deepEqual(files.attachmentsOf("t1").map((x) => x.name), ["a.html"]);
   } finally {
     await rm(dir, { recursive: true });
   }
