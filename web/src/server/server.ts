@@ -3,11 +3,13 @@
 
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import { refusalOf, sendAnswer } from "./answer.ts";
+import { attachmentHeaders, findAttachment, servable } from "./attachments.ts";
 import { allowedHostsOf, checkRequest, cookieNameOf, isAllowedHost, tokenMatches, type Guard } from "./guard.ts";
 import { ListStream, PJ, type ListChange } from "./list-stream.ts";
 import type { ServerMessage } from "../shared/protocol.ts";
@@ -69,6 +71,8 @@ function pageHeaders(host: string): Record<string, string> {
       `connect-src 'self' ws://${host} wss://${host}`,
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data:",
+      // 添付（/attachment）を枠の中に出す
+      "frame-src 'self'",
       "frame-ancestors 'none'",
       "base-uri 'none'",
       "form-action 'none'",
@@ -117,6 +121,23 @@ export async function startServer(options: ServerOptions): Promise<Running> {
     res.end(head ? undefined : body);
   }
 
+  // 添付を配る。ブラウザからはパスを受けず、project の番号・thread の id・添付の名前で、いまの一覧（pj ls が渡したパス）から引く
+  async function serveAttachment(res: ServerResponse, query: URLSearchParams, head: boolean): Promise<void> {
+    const index = query.get("project");
+    const project = index !== null && /^[0-9]+$/.test(index) ? projects[Number(index)] : undefined;
+    const attachment = project === undefined ? null : findAttachment(streams.get(project)?.state.listing ?? null, query.get("thread"), query.get("name"));
+    if (attachment === null || !(await servable(attachment.path))) {
+      send(res, 404, "この添付はありません");
+      return;
+    }
+    res.writeHead(200, attachmentHeaders(attachment));
+    if (head) {
+      res.end();
+      return;
+    }
+    createReadStream(attachment.path).on("error", () => res.destroy()).pipe(res);
+  }
+
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const hostHeader = req.headers.host;
     if (!isAllowedHost(hostHeader, guard.allowedHosts)) {
@@ -148,6 +169,10 @@ export async function startServer(options: ServerOptions): Promise<Running> {
     const verdict = checkRequest(req.headers, guard, { needsOrigin: false });
     if (!verdict.ok) {
       send(res, verdict.status, verdict.reason);
+      return;
+    }
+    if (url.pathname === "/attachment") {
+      await serveAttachment(res, url.searchParams, req.method === "HEAD");
       return;
     }
     await serveFile(res, url.pathname, hostHeader as string, req.method === "HEAD");

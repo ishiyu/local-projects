@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Listing, ListedThread } from "../src/shared/protocol.ts";
+import type { Attachment, Listing, ListedThread } from "../src/shared/protocol.ts";
 
 export const FAKE_PJ = fileURLToPath(new URL("./fixtures/fake-pj", import.meta.url));
 export const P = "/repo/.local/local-projects/p";
@@ -14,6 +14,11 @@ export const Q = "/repo/.local/local-projects/q";
 export const thread = (id: string, over: Partial<ListedThread> = {}): ListedThread => ({
   id, title: `${id} の題名`, model: null, startedAt: "2026-12-05T00:00:00Z", tab: "要対応", group: "あなた待ち", terminal: null, status: null,
   summary: "", report: null, question: null, questionText: null, choices: null, questionPending: false, opensDetail: true, ...over,
+});
+
+// 添付の 1 件。path は、中核が出す形（thread のフォルダの下の絶対パス）に似せるだけで、画面は読まない
+export const attachment = (name: string, kind: Attachment["kind"], modifiedAt = "2026-12-05T01:00:00.000Z"): Attachment => ({
+  name, path: `/repo/files/${name}`, kind, size: 10, modifiedAt,
 });
 
 export const listing = (threads: ListedThread[], project = P): Listing => ({

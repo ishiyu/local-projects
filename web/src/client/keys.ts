@@ -3,7 +3,7 @@
 
 import { recommendedOf } from "../../../core/src/question-view.js";
 import { TABS } from "../../../core/src/state.js";
-import { isSending, moveRow, moveTab, selectTab, selectedRow, type State } from "./store.ts";
+import { closeAttachment, isSending, moveRow, moveTab, selectTab, selectedRow, type State } from "./store.ts";
 
 // KeyboardEvent のうち読む項目
 export type Key = { key: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean };
@@ -25,6 +25,9 @@ export function applyKey(state: State, key: Key, typing = false): State | null {
     case "ArrowRight":
     case "l":
       return moveTab(state, 1);
+    case "Escape":
+      // 開いている添付を閉じる（開いていなければ扱わない）
+      return state.viewing === null ? null : closeAttachment(state);
   }
   // 1 から順にタブを選ぶ
   const index = /^[1-9]$/.test(key.key) ? Number(key.key) - 1 : -1;

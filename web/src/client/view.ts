@@ -3,11 +3,11 @@
 
 import { createElement as h, type ReactElement, type ReactNode } from "react";
 import { TABS, questionCount, questionLabel, tabColorOf } from "../../../core/src/state.js";
-import type { ListedThread } from "../shared/protocol.ts";
+import type { Attachment, ListedThread } from "../shared/protocol.ts";
 import { cardOf, type Card } from "./card.ts";
 import { blocksOf, type Block, type Inline } from "./markdown.ts";
 import { detailTextOf, projectLabels, rowViewOf } from "./rows.ts";
-import { answerOf, canSend, draftOf, isSending, rowsOf, selectedRow, type Row, type State } from "./store.ts";
+import { answerOf, canSend, draftOf, isSending, rowsOf, selectedRow, viewedAttachment, type Row, type State } from "./store.ts";
 
 export type Handlers = {
   selectTab: (tab: string) => void;
@@ -16,6 +16,9 @@ export type Handlers = {
   setDraft: (key: string, value: string) => void;
   choose: (key: string, choice: string) => void;
   send: (key: string) => void;
+  // 選んでいる行の添付を開く・閉じる
+  openAttachment: (name: string) => void;
+  closeAttachment: () => void;
 };
 
 // タブごとの数。全部の project の合計（数えるだけで、判定はしない）
@@ -217,19 +220,51 @@ function AnswerBox({ state, row, on }: { state: State; row: Row; on: Handlers })
       h("button", { type: "submit", className: "send", disabled: !canSend(state, row) }, "送る")));
 }
 
+const KIND_LABEL: Record<Attachment["kind"], string> = { html: "HTML", image: "画像", file: "ファイル" };
+
+// 選んでいる行の添付の一覧。押すと、同じ画面で開く
+function Attachments({ attachments, on }: { attachments: Attachment[]; on: Handlers }): ReactElement {
+  return h("div", { className: "attachments" },
+    h("p", { className: "label" }, "添付"),
+    h("div", { className: "attachment-list" }, attachments.map((attachment) =>
+      h("button", { key: attachment.name, type: "button", className: "attachment", onClick: () => on.openAttachment(attachment.name) },
+        h("span", { className: "attachment-kind" }, KIND_LABEL[attachment.kind]), attachment.name))));
+}
+
+// 開いた添付。agent が書いたファイルなので、HTML は sandbox の枠の中に出す（allow-same-origin を付けない。枠の中のスクリプトは、
+// この画面にも、このサーバーの口にも触れない）。配る側のヘッダでも、外への通信を止めている（server/attachments.ts）
+function Viewer({ attachment, url, on }: { attachment: Attachment; url: string; on: Handlers }): ReactElement {
+  return h("div", { className: "viewer" },
+    h("div", { className: "viewer-bar" },
+      h("button", { type: "button", className: "viewer-close", onClick: () => on.closeAttachment() }, "← 戻る"),
+      h("span", { className: "viewer-name" }, attachment.name),
+      h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, attachment.kind === "file" ? "別のタブで開く・保存する" : "別のタブで開く")),
+    attachment.kind === "html"
+      ? h("iframe", { key: url, className: "viewer-frame", src: url, sandbox: "allow-scripts", referrerPolicy: "no-referrer", title: attachment.name })
+      : attachment.kind === "image"
+        ? h("div", { className: "viewer-image" }, h("img", { src: url, alt: attachment.name }))
+        : h("p", { className: "muted viewer-none" }, "この種類のファイルは、ここでは開けません。上のリンクから開いてください"));
+}
+
 function Detail({ state, labels, on }: { state: State; labels: Labels; on: Handlers }): ReactElement {
   const row = selectedRow(state);
   if (row === null) return h("section", { className: "detail" }, h("p", { className: "muted" }, "行を選ぶと、ここに質問か最後の報告が出ます"));
   const { thread } = row;
   const detail = detailTextOf(thread);
+  const viewed = viewedAttachment(state);
+  const attachments = thread.attachments ?? [];
   return h("section", { className: "detail" },
-    h("div", { className: "detail-body", "aria-live": "polite" },
-      h("div", { className: "detail-head" },
-        h("h2", null, thread.title ?? "（題名なし）"),
-        h("p", { className: "muted" }, [labels[row.project], thread.id, thread.group, thread.model ?? ""].filter(Boolean).join(" · "))),
-      thread.opensDetail ? null : h("p", { className: "hint" }, "この行は thread の画面で見るものです（この画面からは、まだ開けません）"),
-      thread.questionPending ? h("p", { className: "hint" }, "coordinator が質問を準備中です") : null,
-      detail.kind === "question" ? h(CardView, { card: cardOf(detail.text) }) : h(Markdown, { text: detail.text })),
+    // 添付を開いている間は、カードの場所に添付を出す。回答欄は下に残す
+    viewed !== null
+      ? h(Viewer, { attachment: viewed.attachment, url: viewed.url, on })
+      : h("div", { className: "detail-body", "aria-live": "polite" },
+        h("div", { className: "detail-head" },
+          h("h2", null, thread.title ?? "（題名なし）"),
+          h("p", { className: "muted" }, [labels[row.project], thread.id, thread.group, thread.model ?? ""].filter(Boolean).join(" · "))),
+        attachments.length === 0 ? null : h(Attachments, { attachments, on }),
+        thread.opensDetail ? null : h("p", { className: "hint" }, "この行は thread の画面で見るものです（この画面からは、まだ開けません）"),
+        thread.questionPending ? h("p", { className: "hint" }, "coordinator が質問を準備中です") : null,
+        detail.kind === "question" ? h(CardView, { card: cardOf(detail.text) }) : h(Markdown, { text: detail.text })),
     // 回答欄は質問のある行にだけ出す。行を替えたら作り直す（書きかけは状態の側に残る）
     detail.kind === "question" ? h(AnswerBox, { key: row.key, state, row, on }) : null);
 }

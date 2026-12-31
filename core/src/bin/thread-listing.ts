@@ -4,7 +4,7 @@
 // 読む部品（thread-files.ts・project-file.ts）が bin/ にあるので、lib/ が bin/ を import しないよう bin/ に置く
 import { hostTerminals, type ListTerminal } from "../lib/host.ts";
 import { ProjectFile } from "./project-file.ts";
-import { type Thread, ThreadFiles } from "./thread-files.ts";
+import { type Attachment, type Thread, ThreadFiles } from "./thread-files.ts";
 
 // hostTerminals の待ちの上限。host の一覧と、動いている thread の terminal の数だけの様子の読み取りにかかる時間より十分長くする
 const HOST_TIMEOUT_MS = 10000;
@@ -20,7 +20,10 @@ function addressesOf(threads: Thread[]): string[] {
 // 読めなかったときは、誤った一覧を出さないよう理由の 1 行を返す（呼び出し側が stderr に出して 1 で終わる）
 export async function readListing(
   project: string,
-): Promise<{ ok: true; threads: Thread[]; terminals: ListTerminal[]; umbrella: string } | { ok: false; error: string }> {
+): Promise<
+  // attachmentsOf は、thread の id からその添付（無ければ空の並び）
+  { ok: true; threads: Thread[]; terminals: ListTerminal[]; umbrella: string; attachmentsOf: (id: string) => Attachment[] } | { ok: false; error: string }
+> {
   const files = new ThreadFiles(project);
   try {
     await files.loadAll();
@@ -34,5 +37,5 @@ export async function readListing(
   const threads = files.threads();
   const got = await hostTerminals(addressesOf(threads), HOST_TIMEOUT_MS).catch((e: Error) => ({ ok: false as const, reason: e.message }));
   if (!got.ok) return { ok: false, error: `thread の terminal の様子を host から読めませんでした: ${got.reason}` };
-  return { ok: true, threads, terminals: got.terminals, umbrella: projectFile.umbrella };
+  return { ok: true, threads, terminals: got.terminals, umbrella: projectFile.umbrella, attachmentsOf: (id) => files.attachmentsOf(id) };
 }

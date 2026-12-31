@@ -28,6 +28,10 @@ thread は `bin/report` を呼ぶ。
 coordinator の入力に届く。
 `waiting` には `--within <分>` で完了見込みを付ける。
 `--detail-file` のファイルは報告ごとに thread のフォルダの `reports/<時刻>-<status>.md` へ写し、coordinator にはその写しのパスを送るので、前の報告の詳細は消えない。
+thread が user に画面で見せたいファイル（表やグラフを入れたレポートの HTML、画面の絵）は、thread のフォルダの `attachments/` の直下に置く（決まりは thread の prompt にある）。
+`pj ls --json` がその thread の添付（`attachments`）として出し、ブラウザの一覧（`web/`）がその場で開く。
+添付が出るのはブラウザの一覧だけなので、thread は要点を report.md にも書き、coordinator は添付を開かなくても答えられるように質問を書く。
+添付は thread のフォルダの中にあるので、片付けで thread のフォルダと一緒に `threads/.deleted/` へ移る。
 報告の 1 行と `status.json` の `contextTokens` には、会話の記録の最後の assistant の `usage` から取った thread の context の大きさ（トークン数。claude の statusline と同じ値）を付け、取れなければ付けずに報告する。
 coordinator が許可の確認や認証のダイアログで止まっていて `hc send` が断ったときは、記録（`status.json`・ラベル・詳細の写し）はしたまま終了コード 3 で終わり、記録は済んでいて打ち直さなくてよいことを出力で伝え、送れなかった報告を thread のフォルダの `report-pending` に残す。
 見張りが 1 分ごとに `bin/resend-reports` で、thread が送ったときと同じ `<hc from="<thread の terminal>">` の形に「後から送り直した」ことを添えて送り直す。

@@ -16,7 +16,7 @@ import { choicesOf } from "../answer.js";
 import { hostEvents, type ListTerminal, useHostOf } from "../lib/host.ts";
 import { hasQuestion, isQuestionPending, opensDetail, questionTitleOf, rowsOf, tabCountsOf, tabOf, unreadThreadIds } from "../state.js";
 import { ProjectFile } from "./project-file.ts";
-import { type Thread, ThreadFiles } from "./thread-files.ts";
+import { type Attachment, type Thread, ThreadFiles } from "./thread-files.ts";
 import { readListing, type Row } from "./thread-listing.ts";
 
 // 項目を消す・意味を変えるときだけ上げる。足すだけなら上げない
@@ -26,7 +26,7 @@ const SWEEP_MS = 30000;
 // --watch: 動いている thread の terminal のうち thread.json をまだ読めていないものを読み直す間隔
 const UNREAD_MS = 1000;
 
-function listingOf(project: string, threads: Thread[], terminals: ListTerminal[], umbrella: string) {
+function listingOf(project: string, threads: Thread[], terminals: ListTerminal[], umbrella: string, attachmentsOf: (id: string) => Attachment[]) {
   const rows: Row[] = rowsOf(threads, terminals);
   return {
     version: VERSION,
@@ -62,6 +62,9 @@ function listingOf(project: string, threads: Thread[], terminals: ListTerminal[]
       questionPending: isQuestionPending({ thread, group }),
       // 行を押したときに詳細を開くか（偽なら thread の画面を開く）。Luau で動く Tern のプラグインは state.js を使えないので判定を渡す
       opensDetail: opensDetail(group, terminal),
+      // thread が user に見せるために置いたファイル（threads/<id>/attachments/ の直下。名前の順。無ければ空の並び）。
+      // 画面は thread のファイルの置き場所を知らずに、ここの path を読む
+      attachments: attachmentsOf(thread.id),
     })),
   };
 }
@@ -81,7 +84,7 @@ function fail(message: string): never {
 async function listOnce(project: string, json: boolean): Promise<void> {
   const read = await readListing(project);
   if (!read.ok) fail(read.error);
-  const listing = listingOf(project, read.threads, read.terminals, read.umbrella);
+  const listing = listingOf(project, read.threads, read.terminals, read.umbrella, read.attachmentsOf);
   process.stdout.write(json ? `${JSON.stringify(listing, null, 2)}\n` : tableOf(listing));
 }
 
@@ -127,7 +130,7 @@ async function listForever(project: string): Promise<void> {
     // 理由を出した後は、一覧が前と同じでも出し直す。呼び出し側（TUI）は次の一覧の行を受けて、出していた理由を消す
     const recovered = lastError !== null;
     lastError = null;
-    const line = JSON.stringify(listingOf(project, files.threads(), terminals, projectFile.umbrella));
+    const line = JSON.stringify(listingOf(project, files.threads(), terminals, projectFile.umbrella, (id) => files.attachmentsOf(id)));
     if (line === last && !recovered) return;
     last = line;
     process.stdout.write(`${line}\n`);
