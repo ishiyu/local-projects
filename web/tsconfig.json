@@ -6,7 +6,9 @@
     "erasableSyntaxOnly": true,
     "module": "nodenext",
     "target": "esnext",
-    "types": ["node"]
+    "types": ["node"],
+    // 画面（src/client/）が import する中核の state.js の型を JS から読むため（tui/tsconfig.json と同じ）。テストが画面の部品を読むので、こちらにも要る
+    "allowJs": true
   },
   // サーバーとテスト（node で動く側）。ブラウザの画面は tsconfig.client.json
   "include": ["src/main.ts", "src/server/**/*.ts", "src/shared/**/*.ts", "tests/*.test.ts", "vite.config.ts"]

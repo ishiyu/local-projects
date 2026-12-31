@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { GROUPS, TABS } from "../../core/src/state.js";
 
 const SRC = fileURLToPath(new URL("../src/", import.meta.url));
 
@@ -68,5 +69,13 @@ test("ブラウザで動く側（client/）は node の部品とサーバーの�
     const code = codeOf(await readFile(file, "utf8"));
     assert.doesNotMatch(code, /from "node:/, `${rel(file)} が node の部品を読み込む`);
     assert.doesNotMatch(code, /from "\.\.\/server\//, `${rel(file)} がサーバーの側を読み込む`);
+  }
+});
+
+test("ブラウザで動く側（client/）は、タブと見出しの名前を自分で持たない（判定の写しを作らず、pj ls の値と中核の state.js を使う）", async () => {
+  const names = [...new Set([...TABS, ...GROUPS])];
+  for (const file of await sources(path.join(SRC, "client"))) {
+    const code = codeOf(await readFile(file, "utf8"));
+    for (const name of names) assert.ok(!code.includes(name), `${rel(file)} に「${name}」がある`);
   }
 });
