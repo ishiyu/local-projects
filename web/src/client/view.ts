@@ -1,13 +1,22 @@
 // 一覧の画面の部品。React.createElement で書き（JSX を使わない）、node のテストが react-dom/server でそのまま描ける。
 // 左にタブと行、右に選んだ行の詳細。どの thread をどのタブ・見出しに入れるかは pj ls が決めた tab・group をそのまま使う
 
-import { createElement as h, type ReactElement } from "react";
+import { createElement as h, type ReactElement, type ReactNode } from "react";
 import { TABS, questionCount, questionLabel, tabColorOf } from "../../../core/src/state.js";
 import type { ListedThread } from "../shared/protocol.ts";
+import { cardOf, type Card } from "./card.ts";
+import { blocksOf, type Block, type Inline } from "./markdown.ts";
 import { detailTextOf, projectName, rowViewOf } from "./rows.ts";
-import { rowsOf, selectedRow, type Row, type State } from "./store.ts";
+import { answerOf, canSend, draftOf, isSending, rowsOf, selectedRow, type Row, type State } from "./store.ts";
 
-export type Handlers = { selectTab: (tab: string) => void; selectRow: (key: string) => void };
+export type Handlers = {
+  selectTab: (tab: string) => void;
+  selectRow: (key: string) => void;
+  // 回答欄: 文を書く・選択肢の記号を先頭に入れる・送る（key は rowKey）
+  setDraft: (key: string, value: string) => void;
+  choose: (key: string, choice: string) => void;
+  send: (key: string) => void;
+};
 
 // タブごとの数。全部の project の合計（数えるだけで、判定はしない）
 export function tabCountsOf(state: State): Record<string, number> {
@@ -69,8 +78,8 @@ function Tabs({ state, on }: { state: State; on: Handlers }): ReactElement {
       }, tab, h("span", { className: "tab-count" }, String(counts[tab])))));
 }
 
-function RowItem({ row, selected, now, on }: { row: Row; selected: boolean; now: number; on: Handlers }): ReactElement {
-  const view = rowViewOf(row.thread, now);
+function RowItem({ row, selected, sent, now, on }: { row: Row; selected: boolean; sent: boolean; now: number; on: Handlers }): ReactElement {
+  const view = rowViewOf(row.thread, now, sent);
   return h("li", { role: "none" },
     h("button", {
       type: "button", role: "option", "aria-selected": selected, className: `row${view.stopped ? " stopped" : ""}`,
@@ -101,22 +110,117 @@ function List({ state, now, on }: { state: State; now: number; on: Handlers }): 
           h("div", { key: group, className: "group" },
             h("h3", null, h("span", { className: `dot${toneOf(tab)}`, "aria-hidden": true }, "●"), ` ${group} ${groupRows.length}`),
             h("ul", null, groupRows.map((row) =>
-              h(RowItem, { key: row.key, row, selected: row.key === state.selected, now, on }))))))));
+              h(RowItem, { key: row.key, row, selected: row.key === state.selected, sent: answerOf(state, row)?.kind === "sent", now, on }))))))));
 }
 
-function Detail({ state }: { state: State }): ReactElement {
+function inlines(children: Inline[]): ReactNode[] {
+  return children.map((node, i) => {
+    if (node.type === "text") return node.text;
+    if (node.type === "code") return h("code", { key: i }, node.text);
+    if (node.type === "strong") return h("strong", { key: i }, inlines(node.children));
+    // リンクは別のタブで開く（この画面の Origin と開いた先を切り離す）
+    return h("a", { key: i, href: node.href, target: "_blank", rel: "noopener noreferrer" }, inlines(node.children));
+  });
+}
+
+function block(node: Block, key: number): ReactElement {
+  switch (node.type) {
+    case "heading":
+      // カードの中の見出しは、カードの見出し（h3）より下の段にする
+      return h(node.level <= 3 ? "h4" : node.level === 4 ? "h5" : "h6", { key }, inlines(node.children));
+    case "paragraph":
+      return h("p", { key }, inlines(node.children));
+    case "list":
+      return h(node.ordered ? "ol" : "ul", { key }, node.items.map((item, i) => h("li", { key: i }, inlines(item.children), item.blocks.map(block))));
+    case "code":
+      return h("pre", { key }, h("code", null, node.text));
+    case "table":
+      return h("div", { key, className: "table-wrap" }, h("table", null,
+        h("thead", null, h("tr", null, node.head.map((cell, i) => h("th", { key: i }, inlines(cell))))),
+        h("tbody", null, node.rows.map((row, r) => h("tr", { key: r }, row.map((cell, c) => h("td", { key: c }, inlines(cell))))))));
+    case "quote":
+      return h("blockquote", { key }, node.blocks.map(block));
+    case "rule":
+      return h("hr", { key });
+  }
+}
+
+// Markdown を描く。HTML は解釈せず、読んだブロックから部品を組む（agent が書いた文をタグとして入れない）
+export function Markdown({ text }: { text: string }): ReactElement {
+  return h("div", { className: "md" }, blocksOf(text).map(block));
+}
+
+function CardView({ card }: { card: Card }): ReactElement {
+  return h("div", { className: "card" },
+    card.title === "" ? null : h("h3", { className: "card-title" }, card.title),
+    card.intro === "" ? null : h(Markdown, { text: card.intro }),
+    card.ask === "" ? null : h("div", { className: "card-part card-ask" }, h("p", { className: "label" }, "聞きたいこと"), h(Markdown, { text: card.ask })),
+    card.recommendation === "" ? null : h("div", { className: "card-part card-recommend" }, h("p", { className: "label" }, "推奨"), h(Markdown, { text: card.recommendation })),
+    card.choices.length === 0 && card.choicesIntro === "" ? null : h("div", { className: "card-part" },
+      h("p", { className: "label" }, "選択肢"),
+      card.choicesIntro === "" ? null : h(Markdown, { text: card.choicesIntro }),
+      h("div", { className: "choices" }, card.choices.map((choice) =>
+        h("div", { key: choice.key, className: `choice${choice.recommended ? " recommended" : ""}` },
+          h("p", { className: "choice-head" },
+            h("span", { className: "choice-key" }, choice.key), h("span", { className: "choice-name" }, choice.name),
+            choice.recommended ? h("span", { className: "tag" }, "推奨") : null),
+          choice.body === "" ? null : h(Markdown, { text: choice.body }))))),
+    card.rest.map(({ heading, body }) =>
+      h("details", { key: heading, className: "card-rest" }, h("summary", null, heading), h(Markdown, { text: body }))));
+}
+
+function AnswerBox({ state, row, on }: { state: State; row: Row; on: Handlers }): ReactElement {
+  const answer = answerOf(state, row);
+  const sending = isSending(state, row.key);
+  const recommended = cardOf(row.thread.questionText ?? "").recommended;
+  return h("form", {
+    className: "answer",
+    onSubmit: (event: { preventDefault: () => void }) => {
+      event.preventDefault();
+      on.send(row.key);
+    },
+  },
+    answer?.kind === "sent"
+      ? h("p", { className: "sent", role: "status" }, `${row.thread.id} への答えを coordinator に送りました。coordinator が thread に伝えると、質問は回答済みになります`)
+      : answer?.kind === "error" ? h("p", { className: "error", role: "alert" }, answer.text)
+      : sending ? h("p", { className: "muted", role: "status" }, "送信中…") : null,
+    (row.thread.choices ?? []).length === 0 ? null : h("div", { className: "answer-choices" },
+      (row.thread.choices ?? []).map((choice) =>
+        h("button", {
+          key: choice.key, type: "button", disabled: sending, className: `choice-button${recommended.includes(choice.key) ? " recommended" : ""}`,
+          onClick: () => on.choose(row.key, choice.key),
+        }, h("span", { className: "choice-key" }, choice.key), choice.name, recommended.includes(choice.key) ? h("span", { className: "tag" }, "推奨") : null))),
+    h("textarea", {
+      "aria-label": `${row.thread.id} への答え`, rows: 3, value: draftOf(state, row.key), readOnly: sending,
+      placeholder: "答えを書く（選択肢を押すと、先頭に記号が入ります。補足を続けて書けます）",
+      onChange: (event: { target: { value: string } }) => on.setDraft(row.key, event.target.value),
+      onKeyDown: (event: { key: string; metaKey: boolean; ctrlKey: boolean; preventDefault: () => void; currentTarget: { blur: () => void } }) => {
+        if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+          event.preventDefault();
+          on.send(row.key);
+        } else if (event.key === "Escape") event.currentTarget.blur();
+      },
+    }),
+    h("div", { className: "answer-actions" },
+      h("span", { className: "muted keys-hint" }, "⌘Enter か Ctrl+Enter で送る　Esc で一覧へ"),
+      h("button", { type: "submit", className: "send", disabled: !canSend(state, row) }, "送る")));
+}
+
+function Detail({ state, on }: { state: State; on: Handlers }): ReactElement {
   const row = selectedRow(state);
   if (row === null) return h("section", { className: "detail" }, h("p", { className: "muted" }, "行を選ぶと、ここに質問か最後の報告が出ます"));
   const { thread } = row;
   const detail = detailTextOf(thread);
-  return h("section", { className: "detail", "aria-live": "polite" },
-    h("div", { className: "detail-head" },
-      h("h2", null, thread.title ?? "（題名なし）"),
-      h("p", { className: "muted" }, [projectName(row.project), thread.id, thread.group, thread.model ?? ""].filter(Boolean).join(" · "))),
-    thread.opensDetail ? null : h("p", { className: "hint" }, "この行は thread の画面で見るものです（この画面からは、まだ開けません）"),
-    thread.questionPending ? h("p", { className: "hint" }, "coordinator が質問を準備中です") : null,
-    // Markdown はまだ描かず、素のまま出す（判断カードで描く）
-    h("pre", { className: `detail-text detail-${detail.kind}` }, detail.text));
+  return h("section", { className: "detail" },
+    h("div", { className: "detail-body", "aria-live": "polite" },
+      h("div", { className: "detail-head" },
+        h("h2", null, thread.title ?? "（題名なし）"),
+        h("p", { className: "muted" }, [projectName(row.project), thread.id, thread.group, thread.model ?? ""].filter(Boolean).join(" · "))),
+      thread.opensDetail ? null : h("p", { className: "hint" }, "この行は thread の画面で見るものです（この画面からは、まだ開けません）"),
+      thread.questionPending ? h("p", { className: "hint" }, "coordinator が質問を準備中です") : null,
+      detail.kind === "question" ? h(CardView, { card: cardOf(detail.text) }) : h(Markdown, { text: detail.text })),
+    // 回答欄は質問のある行にだけ出す。行を替えたら作り直す（書きかけは状態の側に残る）
+    detail.kind === "question" ? h(AnswerBox, { key: row.key, state, row, on }) : null);
 }
 
 export function App({ state, now, on }: { state: State; now: number; on: Handlers }): ReactElement {
@@ -124,6 +228,6 @@ export function App({ state, now, on }: { state: State; now: number; on: Handler
     h(Header, { state }),
     h("div", { className: "panes" },
       h("nav", { className: "list" }, h(Tabs, { state, on }), h(List, { state, now, on }),
-        h("p", { className: "keys muted" }, "↑↓ 選ぶ　←→ タブ　1〜4 タブ")),
-      h(Detail, { state })));
+        h("p", { className: "keys muted" }, "↑↓ 選ぶ　←→ タブ　Enter 回答欄へ")),
+      h(Detail, { state, on })));
 }

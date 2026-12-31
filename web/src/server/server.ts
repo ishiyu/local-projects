@@ -7,8 +7,9 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
+import { refusalOf, sendAnswer } from "./answer.ts";
 import { allowedHostsOf, checkRequest, cookieNameOf, isAllowedHost, tokenMatches, type Guard } from "./guard.ts";
-import { ListStream, type ListChange } from "./list-stream.ts";
+import { ListStream, PJ, type ListChange } from "./list-stream.ts";
 import type { ServerMessage } from "../shared/protocol.ts";
 
 export type ServerOptions = {
@@ -23,6 +24,7 @@ export type ServerOptions = {
   // テストで差し替える
   pj?: string;
   retryMs?: number;
+  answerTimeoutMs?: number;
 };
 
 export type Running = {
@@ -77,7 +79,8 @@ export async function startServer(options: ServerOptions): Promise<Running> {
   const { project, host, staticDir } = options;
   const token = randomBytes(32).toString("base64url");
   const staticRoot = path.resolve(staticDir);
-  const stream = new ListStream(project, { pj: options.pj, retryMs: options.retryMs });
+  const pj = options.pj ?? PJ;
+  const stream = new ListStream(project, { pj, retryMs: options.retryMs });
   // listen の後に、決まったポートで埋める
   const guard: Guard = { allowedHosts: new Set(), token, cookieName: "" };
 
@@ -185,6 +188,27 @@ export async function startServer(options: ServerOptions): Promise<Running> {
     const unsubscribe = stream.subscribe((change: ListChange) => {
       if (change.listing !== undefined) say({ type: "listing", project, listing: change.listing });
       if (change.error !== undefined) say({ type: "listError", project, message: change.error });
+    });
+    // ブラウザからの 1 通。つなぐときに Host・Origin・合言葉を確かめてあるので、ここでは形と中身だけを確かめる
+    ws.on("message", (data) => {
+      let message: unknown;
+      try {
+        message = JSON.parse(String(data));
+      } catch {
+        return;
+      }
+      if (typeof message !== "object" || message === null) return;
+      const { type, requestId, project: target, id, value } = message as Record<string, unknown>;
+      if (type !== "answer" || typeof requestId !== "string" || requestId.length > 64) return;
+      const ids = target === project ? (stream.state.listing?.threads.map((t) => t.id) ?? null) : [];
+      const refusal = target === project ? refusalOf(id, value, ids) : "この project は開いていません";
+      if (refusal !== null) {
+        say({ type: "answerResult", requestId, ok: false, error: refusal });
+        return;
+      }
+      sendAnswer(pj, project, id as string, value as string, options.answerTimeoutMs).then((result) => {
+        if (ws.readyState === ws.OPEN) say({ type: "answerResult", requestId, ...result });
+      });
     });
     alive.add(ws);
     ws.on("pong", () => alive.add(ws));

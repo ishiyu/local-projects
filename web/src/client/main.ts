@@ -2,9 +2,9 @@
 
 import { createElement as h, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { connect } from "./connection.ts";
-import { applyKey } from "./keys.ts";
-import { applyConnection, applyMessage, INITIAL, selectRow, selectTab } from "./store.ts";
+import { connect, type Connection } from "./connection.ts";
+import { answerKey, applyKey } from "./keys.ts";
+import { applyConnection, applyMessage, canSend, chooseChoice, INITIAL, rowsOf, selectRow, selectTab, setDraft, startSend, type State } from "./store.ts";
 import { App } from "./view.ts";
 import "./styles.css";
 
@@ -17,27 +17,61 @@ function isTyping(target: EventTarget | null): boolean {
   return target.isContentEditable || target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.tagName === "SELECT";
 }
 
+// Enter を自分で使うボタン（タブ・選択肢・送る）にフォーカスがあるか。行のボタンは除く（行で Enter を押すと回答欄へ移る）
+function isOtherButton(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.tagName === "BUTTON" && !target.classList.contains("row");
+}
+
+function focusAnswer(): void {
+  const box = document.querySelector<HTMLTextAreaElement>(".answer textarea");
+  if (box === null) return;
+  box.focus();
+  box.setSelectionRange(box.value.length, box.value.length);
+}
+
+// 送った通と結果を突き合わせる値（秘密ではない。https でない所では crypto.randomUUID が無いので使わない）
+let requests = 0;
+const nextRequestId = () => `${Date.now().toString(36)}-${(requests++).toString(36)}`;
+
 function Root() {
   const [state, setState] = useState(INITIAL);
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => connect({
-    message: (message) => setState((s) => applyMessage(s, message)),
-    status: (connected, error) => setState((s) => applyConnection(s, connected, error)),
-  }), []);
+  // 状態は、押された・届いた時点の値から変える（描き直しを待たずに続けて変えても食い違わないよう、最新の値を手元に持つ）
+  const current = useRef(state);
+  const connection = useRef<Connection | null>(null);
+  const update = (change: (state: State) => State) => {
+    current.current = change(current.current);
+    setState(current.current);
+  };
+  useEffect(() => {
+    const conn = connect({
+      message: (message) => update((s) => applyMessage(s, message)),
+      status: (connected, error) => update((s) => applyConnection(s, connected, error)),
+    });
+    connection.current = conn;
+    return () => conn.close();
+  }, []);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), TICK_MS);
     return () => clearInterval(timer);
   }, []);
-  // キーを扱うかは、押された時点の状態で決める（扱うときだけブラウザの元の動きを止める）
-  const current = useRef(state);
-  current.current = state;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const next = applyKey(current.current, event, isTyping(event.target));
+      const typing = isTyping(event.target);
+      // 回答欄へ移るキー（選択肢の記号と Enter）。Enter は、ほかのボタンの上では、そのボタンを押すキーのままにする
+      const answer = event.key === "Enter" && isOtherButton(event.target) ? null : answerKey(current.current, event, typing);
+      if (answer !== null) {
+        event.preventDefault();
+        const key = current.current.selected as string;
+        if (answer.choice !== null) update((s) => chooseChoice(s, key, answer.choice as string));
+        // 入れた記号が描かれてから、回答欄の末尾へ移る
+        setTimeout(focusAnswer, 0);
+        return;
+      }
+      const next = applyKey(current.current, event, typing);
       if (next === null) return;
       event.preventDefault();
-      current.current = next;
-      setState(next);
+      update(() => next);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -46,11 +80,29 @@ function Root() {
   useEffect(() => {
     document.querySelector('.row[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
   }, [state.selected, state.tab]);
+
+  const send = (key: string) => {
+    const before = current.current;
+    const row = rowsOf(before).find((r) => r.key === key);
+    if (row === undefined || !canSend(before, row)) return;
+    const requestId = nextRequestId();
+    const value = before.drafts[key];
+    update((s) => startSend(s, row, requestId));
+    const sent = connection.current?.send({ type: "answer", requestId, project: row.project, id: row.thread.id, value }) ?? false;
+    if (!sent) update((s) => applyMessage(s, { type: "answerResult", requestId, ok: false, error: "サーバーとつながっていません。つながってから送り直してください" }));
+  };
+
   return h(App, {
     state, now,
     on: {
-      selectTab: (tab) => setState((s) => selectTab(s, tab)),
-      selectRow: (key) => setState((s) => selectRow(s, key)),
+      selectTab: (tab) => update((s) => selectTab(s, tab)),
+      selectRow: (key) => update((s) => selectRow(s, key)),
+      setDraft: (key, value) => update((s) => setDraft(s, key, value)),
+      choose: (key, choice) => {
+        update((s) => chooseChoice(s, key, choice));
+        setTimeout(focusAnswer, 0);
+      },
+      send,
     },
   });
 }

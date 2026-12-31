@@ -211,3 +211,73 @@ test("--allow-host で足した名前の Host と、その名前の Origin を�
     await rm(root, { recursive: true });
   }
 });
+
+// つないだ WebSocket で 1 通送り、同じ requestId の結果を待つ
+function ask(ws: WebSocket, message: Record<string, unknown>): Promise<ServerMessage> {
+  return new Promise((resolve) => {
+    const onMessage = (data: unknown) => {
+      const reply = JSON.parse(String(data)) as ServerMessage;
+      if (reply.type !== "answerResult" || reply.requestId !== message.requestId) return;
+      ws.off("message", onMessage);
+      resolve(reply);
+    };
+    ws.on("message", onMessage);
+    ws.send(JSON.stringify(message));
+  });
+}
+
+test("ブラウザからの答えを pj answer --value に渡し、結果を返す。一覧に無い thread・ほかの project・空の答えは pj を起こさずに断る", async () => {
+  const fake = await fakePjDir();
+  const root = await mkdtemp(join(tmpdir(), "web-static-"));
+  await writeFile(join(root, "index.html"), "x");
+  await fake.script("ls.1.sh", `echo ${json(listing([thread("t001"), thread("t002")]))}`);
+  await fake.script("answer.2.sh", "echo 't002 の質問は回答済みです' >&2; exit 1");
+  const running = await startServer({ project: P, host: "127.0.0.1", port: 0, staticDir: root, pj: FAKE_PJ, retryMs: 50 });
+  const ws = new WebSocket(`ws://127.0.0.1:${running.port}/ws`, { headers: { cookie: `lp_web_${running.port}=${running.token}`, origin: `http://127.0.0.1:${running.port}` } });
+  try {
+    const first = await new Promise<ServerMessage>((resolve) => ws.once("message", (data) => resolve(JSON.parse(String(data)))));
+    assert.equal(first.type, "listing");
+    const answers = async () => (await fake.calls()).filter((line) => !line.startsWith("ls "));
+    assert.deepEqual(await ask(ws, { type: "answer", requestId: "r1", project: P, id: "t001", value: "A。右にする" }), { type: "answerResult", requestId: "r1", ok: true });
+    assert.deepEqual(await answers(), [`answer ${P} t001 --value A。右にする`]);
+    assert.deepEqual(await ask(ws, { type: "answer", requestId: "r2", project: P, id: "t002", value: "B" }), { type: "answerResult", requestId: "r2", ok: false, error: "t002 の質問は回答済みです" });
+    // ここから下は pj を起こさない
+    const refused = [
+      await ask(ws, { type: "answer", requestId: "r3", project: P, id: "t009", value: "A" }),
+      await ask(ws, { type: "answer", requestId: "r4", project: "/other/project", id: "t001", value: "A" }),
+      await ask(ws, { type: "answer", requestId: "r5", project: P, id: "t001", value: "   " }),
+      await ask(ws, { type: "answer", requestId: "r6", project: P, id: "t001" }),
+    ] as { ok: boolean; error: string }[];
+    assert.deepEqual(refused.map((r) => r.ok), [false, false, false, false]);
+    assert.match(refused[0].error, /t009 は一覧にありません/);
+    assert.match(refused[1].error, /この project は開いていません/);
+    assert.match(refused[2].error, /空です/);
+    assert.match(refused[3].error, /形が読めません/);
+    // 読めない通と、知らない種類の通は捨てる（落ちない）
+    ws.send("{こわれた");
+    ws.send(JSON.stringify({ type: "other", requestId: "r7" }));
+    assert.deepEqual(await ask(ws, { type: "answer", requestId: "r8", project: P, id: "t001", value: "C" }), { type: "answerResult", requestId: "r8", ok: true });
+    assert.equal((await answers()).length, 3);
+  } finally {
+    ws.terminate();
+    await running.close();
+    await fake.remove();
+    await rm(root, { recursive: true });
+  }
+});
+
+test("Origin か合言葉が違う相手は WebSocket をつなげないので、答えを送る口に届かない（pj answer を起こさない）", async () => {
+  const { port, cookie, origin, open, calls, done } = await setup();
+  try {
+    const wrong: Record<string, string>[] = [{ cookie, origin: "http://evil.example" }, { origin }, { cookie }, { origin, cookie: `lp_web_${port}=wrong` }];
+    for (const headers of wrong) {
+      assert.notEqual((await open(headers)).status, 101);
+    }
+    // ページの読み込みの口（GET）に答えの形を付けても、何も起こさない
+    assert.equal((await get(port, `/?type=answer&id=t001&value=A`, { cookie })).status, 200);
+    assert.equal((await get(port, "/ws", { cookie }, "POST")).status, 405);
+    assert.deepEqual(await calls(), [`ls ${P} --json --watch`]);
+  } finally {
+    await done();
+  }
+});
