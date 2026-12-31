@@ -3,13 +3,17 @@ import assert from "node:assert/strict";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { detailTextOf, projectName, rowViewOf } from "../src/client/rows.ts";
-import { applyConnection, applyMessage, INITIAL, selectRow, selectTab, rowKey, rowsOf, type State } from "../src/client/store.ts";
-import { App, sectionsOf, tabCountsOf } from "../src/client/view.ts";
+import { applyConnection, applyMessage, INITIAL, selectRow, selectTab, setDraft, startSend, rowKey, rowsOf, type Row, type State } from "../src/client/store.ts";
+import { App, Markdown, sectionsOf, tabCountsOf } from "../src/client/view.ts";
 import { P, listing, thread } from "./helpers.ts";
 
 const NOW = Date.parse("2026-12-05T03:00:00Z");
-const on = { selectTab: () => {}, selectRow: () => {} };
-const QUESTION = "# どちらの並びにするか\n\n## 決まっていないこと（聞きたいこと）\n\n並びを決めたい。\n\n## 選択肢\n\n### A: 右\n\n### B: 下\n";
+const on = { selectTab: () => {}, selectRow: () => {}, setDraft: () => {}, choose: () => {}, send: () => {} };
+const QUESTION = [
+  "# どちらの並びにするか", "", "## 決まっていないこと（聞きたいこと）", "", "並びを決めたい。", "", "## 選択肢", "", "### A: 右", "", "- 得るもの: 幅を使える", "",
+  "### B: 下", "", "- 得るもの: 狭い画面で読める", "", "## 決めないと何がいつ起きるか", "", "t004 が止まったままになる。", "", "## 事実と根拠", "",
+  "| 幅 | 件数 |", "|---|---|", "| 広い | 7 割 |", "", "## 推奨", "", "A。`pj ls` の幅に合う。",
+].join("\n");
 const threads = [
   thread("t005", { group: "許可待ち", opensDetail: false, model: "opus" }),
   thread("t004", { question: "どちらの並びにするか", questionText: QUESTION, choices: [{ key: "A", name: "右" }, { key: "B", name: "下" }], summary: "報告の要約" }),
@@ -91,14 +95,15 @@ test("タブを替えると、そのタブの行だけが出る。行の無い�
   assert.match(render(applyMessage(applyConnection(INITIAL, true), { type: "listing", project: P, listing: listing([]) })), /thread はまだありません/);
 });
 
-test("右の枠には、選んだ行の題名と、質問の全文か報告の要約が素のまま出る", () => {
+test("右の枠には、選んだ行の題名と、質問の判断カードか報告の要約が出る", () => {
   const question = render(selectRow(loaded(), rowKey(P, "t004")));
   assert.match(question, /<div class="detail-head"><h2>t004 の題名<\/h2><p class="muted">p · t004 · あなた待ち<\/p>/);
-  assert.match(question, /<pre class="detail-text detail-question"># どちらの並びにするか/);
+  assert.match(question, /<h3 class="card-title">どちらの並びにするか<\/h3>/);
   assert.ok(!question.includes("thread の画面で見るもの"));
   const permission = render(loaded());
   assert.match(permission, /この行は thread の画面で見るものです/);
-  assert.match(permission, /<pre class="detail-text detail-summary">報告はまだありません。/);
+  assert.match(permission, /<div class="md"><p>報告はまだありません。<\/p><\/div>/);
+  assert.ok(!permission.includes("<textarea"), "質問の無い行には回答欄を出さない");
   assert.match(render(selectRow(loaded(), rowKey(P, "t003"))), /coordinator が質問を準備中です/);
   assert.match(render(selectTab(loaded(), "待ち")), /行を選ぶと、ここに質問か最後の報告が出ます/);
 });
@@ -109,4 +114,63 @@ test("つながらない理由と、project ごとの一覧の理由を上に出
   const html = render(state);
   assert.match(html, /role="alert">サーバーとのつながりが切れました/);
   assert.match(html, /role="alert">p: pj ls が終わりました/);
+});
+
+test("判断カードは、聞きたいことと推奨を先に出し、案を並べ、残りの節を畳んで置く", () => {
+  const html = render(selectRow(loaded(), rowKey(P, "t004")));
+  const at = (text: string) => {
+    const i = html.indexOf(text);
+    assert.ok(i >= 0, `${text} が出ていない`);
+    return i;
+  };
+  assert.ok(at(">聞きたいこと<") < at(">推奨<") && at('<p class="label">推奨</p>') < at('<p class="label">選択肢</p>'));
+  assert.match(html, /<div class="card-part card-ask"><p class="label">聞きたいこと<\/p><div class="md"><p>並びを決めたい。<\/p>/);
+  assert.match(html, /<div class="card-part card-recommend"><p class="label">推奨<\/p><div class="md"><p>A。<code>pj ls<\/code> の幅に合う。<\/p>/);
+  // 案は 2 つ。推奨の案に印が付く
+  assert.match(html, /<div class="choice recommended"><p class="choice-head"><span class="choice-key">A<\/span><span class="choice-name">右<\/span><span class="tag">推奨<\/span><\/p><div class="md"><ul><li>得るもの: 幅を使える<\/li><\/ul>/);
+  assert.match(html, /<div class="choice"><p class="choice-head"><span class="choice-key">B<\/span><span class="choice-name">下<\/span><\/p>/);
+  // 残りの節は畳んで置き、開けば読める（表も描く）
+  assert.match(html, /<details class="card-rest"><summary>決めないと何がいつ起きるか<\/summary><div class="md"><p>t004 が止まったままになる。<\/p>/);
+  assert.match(html, /<details class="card-rest"><summary>事実と根拠<\/summary><div class="md"><div class="table-wrap"><table><thead><tr><th>幅<\/th><th>件数<\/th><\/tr><\/thead><tbody><tr><td>広い<\/td><td>7 割<\/td>/);
+  assert.ok(!html.includes("<details open"), "残りの節は畳んである");
+});
+
+test("回答欄は質問のある行にだけ出る。案ごとのボタン（推奨に印）と、空のときは押せない「送る」", () => {
+  const html = render(selectRow(loaded(), rowKey(P, "t004")));
+  assert.match(html, /<form class="answer">/);
+  assert.match(html, /<button type="button" class="choice-button recommended"><span class="choice-key">A<\/span>右<span class="tag">推奨<\/span><\/button>/);
+  assert.match(html, /<button type="button" class="choice-button"><span class="choice-key">B<\/span>下<\/button>/);
+  assert.match(html, /<textarea aria-label="t004 への答え"[^>]*><\/textarea>/);
+  assert.match(html, /<button type="submit" class="send" disabled="">送る<\/button>/);
+  const written = render(setDraft(selectRow(loaded(), rowKey(P, "t004")), rowKey(P, "t004"), "A。右にする"));
+  assert.match(written, /<textarea[^>]*>A。右にする<\/textarea>/);
+  assert.match(written, /<button type="submit" class="send">送る<\/button>/);
+});
+
+test("送信中は打てなくして「送信中…」、送れたら行の印を「回答を送信済み」に、送れなければ文を残して理由を出す", () => {
+  const key = rowKey(P, "t004");
+  const base = setDraft(selectRow(loaded(), key), key, "A。右にする");
+  const row = rowsOf(base).find((r) => r.key === key) as Row;
+  const sending = startSend(base, row, "r1");
+  const during = render(sending);
+  assert.match(during, /role="status">送信中…/);
+  assert.match(during, /<textarea[^>]*readOnly=""[^>]*>A。右にする<\/textarea>/);
+  assert.equal([...during.matchAll(/<button type="button" disabled=""/g)].length, 2, "案のボタンも押せない");
+  assert.match(during, /<button type="submit" class="send" disabled="">/);
+  const sent = render(applyMessage(sending, { type: "answerResult", requestId: "r1", ok: true }));
+  assert.match(sent, /role="status">t004 への答えを coordinator に送りました/);
+  assert.match(sent, /<span class="mark mark-sent">回答を送信済み<\/span>/);
+  assert.match(sent, /<textarea[^>]*><\/textarea>/);
+  const failed = render(applyMessage(sending, { type: "answerResult", requestId: "r1", ok: false, error: "coordinator が許可の確認で止まっています" }));
+  assert.match(failed, /class="error" role="alert">coordinator が許可の確認で止まっています/);
+  assert.match(failed, /<textarea[^>]*>A。右にする<\/textarea>/);
+  assert.match(failed, /<span class="mark mark-question">質問<\/span>/);
+});
+
+test("質問の文の中の HTML は、タグとして入れずに文字のまま出す。リンクは http と https だけ、別のタブで開く", () => {
+  const html = renderToStaticMarkup(h(Markdown, { text: '<img src=x onerror=alert(1)> と <script>alert(1)</script>\n\n[文書](https://example.com/a) [悪い](javascript:alert(1))' }));
+  assert.ok(!html.includes("<img") && !html.includes("<script"));
+  assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
+  assert.match(html, /<a href="https:\/\/example\.com\/a" target="_blank" rel="noopener noreferrer">文書<\/a>/);
+  assert.ok(!html.includes('href="javascript'));
 });

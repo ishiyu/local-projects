@@ -41,4 +41,12 @@ export type ServerMessage =
   // pj ls --json --watch が出した 1 行。project は project のフォルダ（複数の project を並べるときの見分け）
   | { type: "listing"; project: string; listing: Listing }
   // pj ls の stderr の最後の 1 行か、pj ls が終わった理由。空なら消す
-  | { type: "listError"; project: string; message: string };
+  | { type: "listError"; project: string; message: string }
+  // 答えを送った結果。requestId は、ブラウザが answer に付けた値
+  | { type: "answerResult"; requestId: string; ok: true }
+  | { type: "answerResult"; requestId: string; ok: false; error: string };
+
+// ブラウザ → サーバー
+export type ClientMessage =
+  // 回答欄の文（value）を、project の thread（id）への答えとして coordinator に送る
+  { type: "answer"; requestId: string; project: string; id: string; value: string };

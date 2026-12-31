@@ -27,7 +27,7 @@ function codeOf(text: string): string {
 const rel = (file: string) => path.relative(SRC, file);
 
 // プロセスを起こしてよいファイル（どれも中核の pj だけを起こす）
-const SPAWNERS = ["server/list-stream.ts"];
+const SPAWNERS = ["server/answer.ts", "server/list-stream.ts"];
 
 test("プロセスを起こすのは決まったファイルだけで、起こすのは中核の pj だけ", async () => {
   const spawners: string[] = [];
@@ -37,7 +37,7 @@ test("プロセスを起こすのは決まったファイルだけで、起こ�
     spawners.push(rel(file));
     const calls = [...code.matchAll(/\b(spawn|spawnSync|exec|execSync|execFile|execFileSync|fork)\(([^,)]*)/g)];
     assert.ok(calls.length > 0, `${rel(file)} は child_process を読み込むが、呼び出しが見つからない`);
-    for (const call of calls) assert.equal(call[2].trim(), "this.pj", `${rel(file)} の ${call[1]} は pj だけを起こす`);
+    for (const call of calls) assert.match(call[2].trim(), /^(this\.)?pj$/, `${rel(file)} の ${call[1]} は pj だけを起こす`);
   }
   assert.deepEqual(spawners, SPAWNERS);
 });
