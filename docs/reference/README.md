@@ -28,7 +28,7 @@ prompt と command の雛形は agent によらない手順の文だけを持ち
 | [relay.md](relay.md) | 別の project の coordinator への回送と project の一覧 |
 | [umbrella.md](umbrella.md) | umbrella の登録と次の一手 |
 | [cloud-watch.md](cloud-watch.md) | クラウドのセッションの知らせの常駐 |
-| [list.md](list.md) | thread の一覧（Herdr の一覧の mod と terminal の一覧（TUI）） |
+| [list.md](list.md) | thread の一覧（Herdr の一覧の mod、terminal の一覧（TUI）、ブラウザの一覧（web）） |
 | [pj.md](pj.md) | 入口 `pj` のサブコマンド |
 | [host.md](host.md) | 中核と hc・Herdr アプリの境目、書きかけの待ちと許可待ちの断り、coordinator からの送信の印 |
 | [rules.md](rules.md) | 「自律的にやってよいこと」「確認すること」のファイル |

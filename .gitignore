@@ -3,3 +3,5 @@
 jsconfig.json
 # pnpm の依存（mod ごとの package.json で入れる）
 node_modules/
+# ブラウザの画面（web/）の build の成果物。起動のときと CI で作る
+web/dist/
