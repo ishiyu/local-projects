@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import { GROUPS, TABS, currentReportOf, threadIdsOf, threadOf, groupOf, tabOf, tabColorOf, tabCountsOf, tabLabel, summaryOf, signatureOf, unreadThreadIds, rowsOf, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, readPolicyText, policyCount, policyLabel, age, hasQuestion, isQuestionPending, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, threadsChanged, textKey } from "../src/state.js";
+import { GROUPS, TABS, currentReportOf, threadIdsOf, threadOf, groupOf, tabOf, tabColorOf, tabCountsOf, tabLabel, summaryOf, signatureOf, unreadThreadIds, rowsOf, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, readPolicyText, policyCount, policyLabel, age, hasQuestion, isQuestionPending, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, threadsChanged, textKey, VIEWER_FILE, viewerModOf } from "../src/state.js";
 
 const live = (status) => ({ address: "t7", state: "live", status, cwd: "/p/threads/t001" });
 // 報告の印（threads/<id>/report-current）を読んだ形
@@ -484,4 +484,18 @@ test("textKey: 本文が変われば変わり、同じ本文なら同じ", () =>
   assert.equal(textKey("# 問い"), textKey("# 問い"));
   assert.notEqual(textKey("# 問い"), textKey("# 問い\n追記"));
   assert.match(textKey(""), /^[0-9a-z]+$/);
+});
+
+test("viewerModOf: 最初の中身のある行の mod の名前を返し、無い・名前の形でないときは null", () => {
+  assert.equal(VIEWER_FILE, ".config/local-projects/herdr-viewer.txt");
+  assert.equal(viewerModOf("my-chat\n"), "my-chat");
+  assert.equal(viewerModOf("# thread の画面を開く mod\n\n  my-chat  # 自作\nほかの行\n"), "my-chat");
+  // ファイルが無い（readTextFile は null を返す）・中身が無い
+  assert.equal(viewerModOf(null), null);
+  assert.equal(viewerModOf(""), null);
+  assert.equal(viewerModOf("# 止めている\n# my-chat\n"), null);
+  // mod の名前（フォルダの名前）の形でないものは使わない
+  assert.equal(viewerModOf("my chat"), null);
+  assert.equal(viewerModOf("../mods/x"), null);
+  assert.equal(viewerModOf("-x"), null);
 });

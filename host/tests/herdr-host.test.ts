@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -57,7 +57,13 @@ exit 0
 `;
 
 let fake = "";
-const saved = { PATH: process.env.PATH, FAKE_HC: process.env.FAKE_HC, HC_TERMINAL_ID: process.env.HC_TERMINAL_ID };
+const saved = {
+  PATH: process.env.PATH,
+  FAKE_HC: process.env.FAKE_HC,
+  HC_TERMINAL_ID: process.env.HC_TERMINAL_ID,
+  XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
+  HERDR_SESSION: process.env.HERDR_SESSION,
+};
 
 beforeEach(() => {
   fake = mkdtempSync(join(tmpdir(), "host-"));
@@ -66,6 +72,9 @@ beforeEach(() => {
   writeFileSync(join(fake, "log"), "");
   process.env.PATH = `${fake}:${saved.PATH}`;
   process.env.FAKE_HC = fake;
+  // 手元の設定（thread の画面を開く mod）を読ませず、Herdr アプリの terminal の中で流しても hostAttach を hc attach のままにする
+  process.env.XDG_CONFIG_HOME = join(fake, "config");
+  delete process.env.HERDR_SESSION;
 });
 
 afterEach(() => {
@@ -363,7 +372,7 @@ function openInChild(call: string, herdrSession: string | undefined): { result: 
   const path = fileURLToPath(new URL("../src/herdr/host.ts", import.meta.url));
   writeFileSync(
     join(fake, "open.ts"),
-    `import { writeFileSync } from "node:fs";\nimport host from ${JSON.stringify(path)};\nconst { hostOpenList, hostOpenOverview } = host;\n` +
+    `import { writeFileSync } from "node:fs";\nimport host from ${JSON.stringify(path)};\nconst { hostAttach, hostOpenList, hostOpenOverview } = host;\n` +
       `writeFileSync(${JSON.stringify(join(fake, "result"))}, JSON.stringify(${call}));\n`,
   );
   // run.sh から流すと herdr-app が export された bash の関数（BASH_FUNC_herdr-app%%）で、PATH の偽物より先に使われるので外す
@@ -415,6 +424,37 @@ test("hostOpenOverview は Herdr アプリの terminal の中なら herdr-mod �
   assert.deepEqual(opened.herdr.map((c) => c.slice(0, 4)), [["ls"], ["do", "tab.new", "--name", "進み具合 · demo"]]);
   put("herdr-exit-tab.new", "7");
   assert.equal(openInChild('hostOpenOverview("/proj", "demo")', "s1").result, 7);
+});
+
+// user が thread の画面を開く mod を選ぶファイル（XDG_CONFIG_HOME の下。beforeEach が偽のフォルダに向ける）
+function putViewer(text: string): void {
+  mkdirSync(join(fake, "config/local-projects"), { recursive: true });
+  writeFileSync(join(fake, "config/local-projects/herdr-viewer.txt"), text);
+}
+
+test("hostAttach は、画面を開く mod を選んでいて Herdr アプリの terminal の中なら、hc attach の代わりに open-viewer でその mod のタブを開く", () => {
+  putViewer("# 自作の chat\nmy-chat\n");
+  put("herdr-ls", JSON.stringify({ spaces: [] }));
+  const opened = openInChild('hostAttach("t7")', "s1");
+  assert.deepEqual(opened.result, { ok: true });
+  assert.deepEqual(opened.herdr, [["ls"], ["do", "tab.new", "--name", "my-chat · t7", "--mod", "my-chat", "--props", '{"terminal":"t7"}']]);
+  assert.deepEqual(calls(), []);
+  // 開いていれば、そのタブを選ぶ
+  put("herdr-ls", JSON.stringify({ spaces: [{ tabs: [{ id: "tb1", name: "my-chat · t7", terminals: [] }] }] }));
+  assert.deepEqual(openInChild('hostAttach("t7")', "s1").herdr.at(-1), ["do", "tab.select", "--id", "tb1"]);
+  // 開けなければ、その終了コードを返す
+  put("herdr-ls", JSON.stringify({ spaces: [] }));
+  put("herdr-exit-tab.new", "7");
+  assert.deepEqual(openInChild('hostAttach("t7")', "s1").result, { ok: false, code: 7 });
+});
+
+test("hostAttach は、mod を選んでいない・名前の形でない・Herdr アプリの terminal の外なら hc attach のまま", () => {
+  assert.deepEqual(openInChild('hostAttach("t7")', "s1").herdr, []);
+  putViewer("my chat\n");
+  assert.deepEqual(openInChild('hostAttach("t7")', "s1").herdr, []);
+  putViewer("my-chat\n");
+  assert.deepEqual(openInChild('hostAttach("t7")', undefined).herdr, []);
+  assert.deepEqual(calls(), [["attach", "t7"], ["attach", "t7"], ["attach", "t7"]]);
 });
 
 test("hostOpenOverview は Herdr アプリの terminal の外なら herdr-app を呼ばず、理由と取り直した結果の場所を出して 0", () => {

@@ -4,7 +4,7 @@
 // 中核の host.ts は型だけを import する。実行時に import すると、中核の host.ts がこの module を読み込む途中で循環する。
 // 中核の部品を実行時に import するのは core/src/lib/host-api.ts だけにする（中核の部品のファイルが動いても黙って壊れないように）
 import { type ChildProcess, type ChildProcessByStdio, spawn, spawnSync } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { constants } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -230,8 +230,34 @@ function hostEvents(onChange: (terminals: ListTerminal[]) => void): { done: Prom
   return { done, stop: () => stopGroup(child) };
 }
 
+// thread の画面を開く Herdr の mod の名前。user が ~/.config/local-projects/herdr-viewer.txt に 1 行で書く（`#` から後ろと空行は
+// 読まない）。ファイルが無い・中身が無い・mod の名前の形でないときは null。一覧の mod（core/src/state.js の viewerModOf）と同じ読み方。
+// XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため。bash の ${X:-…} と同じく空なら既定に戻す
+function viewerMod(): string | null {
+  let text: string;
+  try {
+    text = readFileSync(`${process.env.XDG_CONFIG_HOME || `${process.env.HOME}/.config`}/local-projects/herdr-viewer.txt`, "utf8");
+  } catch {
+    return null;
+  }
+  for (const raw of text.split("\n")) {
+    const line = raw.replace(/#.*$/, "").trim();
+    if (line !== "") return /^[a-z0-9][a-z0-9-]*$/.test(line) ? line : null;
+  }
+  return null;
+}
+
+// user が画面を開く mod を選んでいて、Herdr アプリの terminal の中（HERDR_SESSION がある）なら、その mod のタブに開いてすぐ戻る。
+// でなければ hc attach でこの terminal に画面を出し、user が離れるまで戻らない
 function hostAttach(terminal: string): HostDone {
-  return done(hc(["attach", terminal], "inherit").code);
+  const viewer = process.env.HERDR_SESSION ? viewerMod() : null;
+  if (viewer === null) return done(hc(["attach", terminal], "inherit").code);
+  const opened = spawnSync(join(repoDir(), "herdr-mod/src/bin/open-viewer"), [viewer, terminal], { stdio: "inherit" });
+  if (opened.error) {
+    console.error(`open-viewer を起動できません: ${opened.error.message}`);
+    return done(1);
+  }
+  return done(opened.status ?? 1);
 }
 
 function hostKill(terminal: string, stdout: "inherit" | "ignore" = "inherit"): HostDone {
