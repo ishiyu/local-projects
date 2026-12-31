@@ -29,6 +29,7 @@ repo の `.local/local-projects/<名前>/` を 1 つの project とし、user �
 | [agent](agent/) | coordinator・thread として動く agent の実装。Claude Code 版は `src/claude/`。中核は `agents.json` の先頭の実装を読み込み、実装は中核の `core/src/lib/agent-api.ts` だけを実行時に使う（置き場の説明は [中核と hc・Herdr アプリの境目](docs/reference/host.md)）。テストは `tests/`（`bun test agent/tests`） |
 | [monitor](monitor/) | 見張りの部品。claude.ai のクラウドのセッションの見張りは `src/claude-cloud/`、報告の遅れと止まりの知らせは `src/overdue/`、thread の終了と許可待ちの知らせ（親に自分で知らせない host のとき）は `src/parent-notes/`（どちらも中核の見張りが周期ごとに回す）。中核は `monitors.json` の登録の全部を読み込み、部品は中核の `core/src/lib/monitor-api.ts` だけを実行時に使う（[クラウドのセッションの知らせの常駐](docs/reference/cloud-watch.md)）。テストは `tests/`（`bun test monitor/tests`） |
 | [tui](tui/) | terminal の中で動く一覧（[thread の一覧](docs/reference/list.md) の「local projects の一覧を terminal で開く（tui）」） |
+| [web](web/) | ブラウザで開く一覧（[thread の一覧](docs/reference/list.md) の「local projects の一覧をブラウザで開く（web）」）。ローカルで動く Web サーバーと画面 |
 | [herdr-mod](herdr-mod/) | Herdr アプリの一覧の mod（`src/`）と、Herdr の画面を開く処理（`src/bin/`）と、mod を置くスクリプト（`install.sh`） |
 | [tern-plugin](tern-plugin/) | Tern の中で thread の一覧を出し、回答欄から答えを送るプラグイン（[Tern で local projects を使う](docs/setup-tern.md) の「一覧のプラグイン（tern-plugin）」） |
 | [docs](docs/) | 導入方法と、仕組みの細部（[docs/reference](docs/reference/README.md)） |
@@ -45,3 +46,4 @@ thread の起動と報告、質問、片付け、prompt cache の延長、回送
 - agent の実装の型の検査は `pnpm -C agent install` の後に `pnpm -C agent typecheck`（対象は `agent/tsconfig.json`。中核の `core/tsconfig.json` は `agent/` を含まない）
 - 監視の部品の型の検査は `pnpm -C monitor install` の後に `pnpm -C monitor typecheck`（対象は `monitor/tsconfig.json`。中核の `core/tsconfig.json` は `monitor/` を含まない）
 - terminal の一覧（TUI）の型の検査は `pnpm -C tui install` の後に `pnpm -C tui typecheck`
+- ブラウザの一覧（`web/`）の型の検査は `pnpm -C web install` の後に `pnpm -C web typecheck`（サーバーとテストは `web/tsconfig.json`、ブラウザの側は `web/tsconfig.client.json`）

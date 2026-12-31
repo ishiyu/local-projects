@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "noEmit": true,
+    "strict": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "module": "nodenext",
+    "target": "esnext",
+    "types": ["node"]
+  },
+  // サーバーとテスト（node で動く側）。ブラウザの画面は tsconfig.client.json
+  "include": ["src/main.ts", "src/server/**/*.ts", "src/shared/**/*.ts", "tests/*.test.ts", "vite.config.ts"]
+}

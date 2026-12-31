@@ -26,3 +26,41 @@ thread が needs-you・blocked を報告してから coordinator が質問のフ
 - mod にあって、まだ無いもの: タブで開く・停止、最後の報告のファイルを開く（質問が回答済みになった後は報告の要約だけを出す）、方針（自律的にやってよいこと・確認すること）の欄
 - テスト: `pnpm -C tui test`（`node --test tui/tests/*.test.ts`）
 - 型の検査: `pnpm -C tui typecheck`（`tsc --noEmit`。対象は `tui/tsconfig.json` の `include`）
+
+## local projects の一覧をブラウザで開く（web）
+
+`web/` は、thread の一覧をブラウザで開く画面。ローカルで http のサーバーを動かし、一覧を WebSocket でブラウザへ流す。TUI・Herdr アプリの一覧の mod・Tern のプラグインと並ぶ、もう 1 つの画面で、coordinator と thread の動かし方は変えない。
+
+```
+pnpm -C web install
+node web/src/main.ts <project のフォルダ> [--port <番号>] [--host <アドレス>] [--allow-host <Host の値>]...
+```
+
+- 起動すると、合言葉つきの URL を stdout に 1 行出す（`http://127.0.0.1:4310/?token=…`）。この URL をブラウザで開く
+- node は 22.18 以上（`.ts` をそのまま動かす）。依存は `web/package.json` で版を固定し、`web/pnpm-lock.yaml` を git に入れている
+- 一覧と thread の状態は、TUI と同じく中核の `pj ls <project のフォルダ> --json --watch` を子のプロセスとして 1 本流して受ける（`web/src/server/list-stream.ts`）。hc・Herdr・Tern の CLI と、thread のファイル・`project.json` の置き場所の決まりには直接触らない（入口が、渡されたフォルダに `project.json` があるかを 1 回見るだけ。`web/tests/boundaries.test.ts` がコードを検索して守る）
+- `pj ls` の stderr の最後の 1 行を画面に出し、次の一覧の行を受けたら消す。`pj ls` が終わったら、理由を出して 2 秒後につなぎ直す。ブラウザとサーバーのつながりが切れたときも、ブラウザが 2 秒後につなぎ直す
+- 画面（`web/src/client/`）は React で書き、Vite で build する。成果物（`web/dist/`）は git に入れず、起動のときに、無いか元より古ければ作る（`web/src/server/build.ts`）。部品は `React.createElement` で書き（JSX を使わない）、node のテストがそのまま描いて確かめる
+- いまの画面は、タブ・見出し・id・題名を並べるだけ（#216 で作り直す）
+
+### 待ち受け方と、受けるリクエスト
+
+この Web サーバーは、coordinator の入力欄に文を送る口を持つことになる（#217）。届く相手はコマンドを実行できるのと同じで、herdr-core の API には認証が無いので、関門はこのサーバーだけになる。確かめは `web/src/server/guard.ts` にある。
+
+- **待ち受けるアドレス**: 既定は `127.0.0.1` だけ。`--host` を渡したときだけ、そのアドレスで待ち受ける。どのアドレスでも受ける形（`0.0.0.0`・`::`）は、受ける Host を決められないので断る
+- **Host**: 待ち受けたアドレスとポートの名前（`127.0.0.1:4310`。手元のアドレスは `localhost:4310` も）で届いたリクエストだけを受ける。ほかのサイトが自分の名前をこのアドレスに付け替えて読むのを断るため。手前に proxy を置くときは、proxy が付ける Host の値を `--allow-host` で足す
+- **合言葉**: 起動ごとに作る。起動のときに出した URL で開くと、サーバーが合言葉を cookie（`HttpOnly`・`SameSite=Strict`。名前にポートを入れる）に移して、合言葉の無い URL へ送り直す。この cookie が無いリクエストには、画面のファイルも配らない。サーバーを起動し直すと合言葉が変わるので、新しく出た URL から開き直す
+- **Origin**: WebSocket は、Origin が届いた Host と同じであること（このサーバーのページから出たこと）を確かめてからつなぐ。ページの読み込みは Origin が無くても通すが、付いていて違えば断る
+- **配るもの**: build の成果物のフォルダの中だけを、GET で配る。`Content-Security-Policy` で、スクリプトと通信の先をこのサーバーだけにし、ほかのサイトの枠の中に出させない
+
+### サーバーとブラウザのやり取り
+
+WebSocket（`/ws`）で JSON を 1 通ずつ送る。形は `web/src/shared/protocol.ts` にある。
+
+| 向き | `type` | 中身 |
+|---|---|---|
+| サーバー → ブラウザ | `listing` | `pj ls --json --watch` が出した 1 行（`listing`）と、project のフォルダ（`project`）。つないだ時点の最新の 1 行をすぐ送る |
+| サーバー → ブラウザ | `listError` | `pj ls` の stderr の最後の 1 行か、`pj ls` が終わった理由（`message`）。空なら消す |
+
+- テスト: `pnpm -C web test`（`node --test web/tests/*.test.ts`。偽の `pj` は `web/tests/fixtures/fake-pj`）
+- 型の検査: `pnpm -C web typecheck`（サーバーとテストは `web/tsconfig.json`、ブラウザの側は `web/tsconfig.client.json`）
