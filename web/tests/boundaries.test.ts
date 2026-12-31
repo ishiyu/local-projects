@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { GROUPS, TABS } from "../../core/src/state.js";
 
 const SRC = fileURLToPath(new URL("../src/", import.meta.url));
 
@@ -26,7 +27,7 @@ function codeOf(text: string): string {
 const rel = (file: string) => path.relative(SRC, file);
 
 // プロセスを起こしてよいファイル（どれも中核の pj だけを起こす）
-const SPAWNERS = ["server/list-stream.ts"];
+const SPAWNERS = ["server/answer.ts", "server/list-stream.ts"];
 
 test("プロセスを起こすのは決まったファイルだけで、起こすのは中核の pj だけ", async () => {
   const spawners: string[] = [];
@@ -36,7 +37,7 @@ test("プロセスを起こすのは決まったファイルだけで、起こ�
     spawners.push(rel(file));
     const calls = [...code.matchAll(/\b(spawn|spawnSync|exec|execSync|execFile|execFileSync|fork)\(([^,)]*)/g)];
     assert.ok(calls.length > 0, `${rel(file)} は child_process を読み込むが、呼び出しが見つからない`);
-    for (const call of calls) assert.equal(call[2].trim(), "this.pj", `${rel(file)} の ${call[1]} は pj だけを起こす`);
+    for (const call of calls) assert.match(call[2].trim(), /^(this\.)?pj$/, `${rel(file)} の ${call[1]} は pj だけを起こす`);
   }
   assert.deepEqual(spawners, SPAWNERS);
 });
@@ -56,7 +57,7 @@ test("host の CLI の名前と、thread のファイル・project.json の名�
     // 入口だけは、渡されたのが project のフォルダかを確かめるために project.json があるかを 1 回見る（TUI と同じ。中身は読まない）
     if (rel(file) === "main.ts") {
       assert.equal(code.split("project.json").length - 1, 2, "main.ts の project.json は、あるかの確かめと、その断りの文だけ");
-      assert.match(code, /await stat\(`\$\{args\.project\}\/project\.json`\)/);
+      assert.match(code, /await stat\(`\$\{project\}\/project\.json`\)/);
       code = code.replaceAll("project.json", "");
     }
     for (const re of forbidden) assert.doesNotMatch(code, re, `${rel(file)} に ${re} がある`);
@@ -68,5 +69,13 @@ test("ブラウザで動く側（client/）は node の部品とサーバーの�
     const code = codeOf(await readFile(file, "utf8"));
     assert.doesNotMatch(code, /from "node:/, `${rel(file)} が node の部品を読み込む`);
     assert.doesNotMatch(code, /from "\.\.\/server\//, `${rel(file)} がサーバーの側を読み込む`);
+  }
+});
+
+test("ブラウザで動く側（client/）は、タブと見出しの名前を自分で持たない（判定の写しを作らず、pj ls の値と中核の state.js を使う）", async () => {
+  const names = [...new Set([...TABS, ...GROUPS])];
+  for (const file of await sources(path.join(SRC, "client"))) {
+    const code = codeOf(await readFile(file, "utf8"));
+    for (const name of names) assert.ok(!code.includes(name), `${rel(file)} に「${name}」がある`);
   }
 });

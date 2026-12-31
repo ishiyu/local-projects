@@ -1,6 +1,6 @@
 // サーバーとの WebSocket。切れたらつなぎ直す
 
-import type { ServerMessage } from "../shared/protocol.ts";
+import type { ClientMessage, ServerMessage } from "../shared/protocol.ts";
 
 // つなぎ直すまでの待ち
 const RETRY_MS = 2000;
@@ -12,7 +12,13 @@ export type Handlers = {
   status: (connected: boolean, error: string) => void;
 };
 
-export function connect(handlers: Handlers): () => void {
+export type Connection = {
+  // サーバーへ 1 通送る。つながっていなければ送らずに偽を返す
+  send: (message: ClientMessage) => boolean;
+  close: () => void;
+};
+
+export function connect(handlers: Handlers): Connection {
   let socket: WebSocket | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
@@ -41,9 +47,16 @@ export function connect(handlers: Handlers): () => void {
   }
 
   open();
-  return () => {
-    closed = true;
-    clearTimeout(timer);
-    socket?.close();
+  return {
+    send: (message) => {
+      if (socket === null || socket.readyState !== WebSocket.OPEN) return false;
+      socket.send(JSON.stringify(message));
+      return true;
+    },
+    close: () => {
+      closed = true;
+      clearTimeout(timer);
+      socket?.close();
+    },
   };
 }

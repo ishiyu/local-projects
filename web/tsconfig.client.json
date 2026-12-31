@@ -8,7 +8,9 @@
     "moduleResolution": "bundler",
     "target": "esnext",
     "lib": ["esnext", "dom", "dom.iterable"],
-    "types": ["vite/client"]
+    "types": ["vite/client"],
+    // 中核の state.js の型を JS から読むため（tui/tsconfig.json と同じ。JS 自体は include に入れない）
+    "allowJs": true
   },
   // ブラウザで動く側（Vite が build する）
   "include": ["src/client/**/*.ts", "src/shared/**/*.ts"]
