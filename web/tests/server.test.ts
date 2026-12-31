@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { WebSocket } from "ws";
 import { startServer } from "../src/server/server.ts";
 import type { ServerMessage } from "../src/shared/protocol.ts";
-import { FAKE_PJ, P, fakePjDir, json, listing, thread, until } from "./helpers.ts";
+import { FAKE_PJ, P, Q, fakePjDir, json, listing, thread, until } from "./helpers.ts";
 
 type Reply = { status: number; headers: Record<string, string | string[] | undefined>; body: string };
 
@@ -37,7 +37,7 @@ async function setup() {
   // 画面のファイルのフォルダの外に置く（配ってはいけないもの）
   await writeFile(join(root, "secret.txt"), "外のファイル");
   await fake.script("ls.1.sh", `echo ${json(listing([thread("t001")]))}`);
-  const running = await startServer({ project: P, host: "127.0.0.1", port: 0, staticDir, pj: FAKE_PJ, retryMs: 50 });
+  const running = await startServer({ projects: [P], host: "127.0.0.1", port: 0, staticDir, pj: FAKE_PJ, retryMs: 50 });
   const { port, token } = running;
   const cookie = `lp_web_${port}=${token}`;
   const origin = `http://127.0.0.1:${port}`;
@@ -145,8 +145,9 @@ test("WebSocket は、Origin と合言葉がそろったときだけつなぎ、
     assert.equal((await open({ cookie, origin }, "/other")).status, 403, "無い口");
     const { status, messages } = await open({ cookie, origin });
     assert.equal(status, 101);
-    await until(() => messages.length >= 1, "つないだ時点の一覧");
-    assert.deepEqual(messages[0], { type: "listing", project: P, listing: listing([thread("t001")]) });
+    await until(() => messages.length >= 2, "つないだ時点の一覧");
+    assert.deepEqual(messages[0], { type: "projects", projects: [P] });
+    assert.deepEqual(messages[1], { type: "listing", project: P, listing: listing([thread("t001")]) });
     // 断った接続では pj を起こしていない（一覧は起動のときの 1 本だけ）
     assert.deepEqual(await calls(), [`ls ${P} --json --watch`]);
   } finally {
@@ -167,7 +168,7 @@ test("一覧の変化と、pj ls が終わった理由とつなぎ直しが、�
     "exit 1",
   ].join("\n"));
   await fake.script("ls.2.sh", `echo ${json(listing([thread("t003")]))}`);
-  const running = await startServer({ project: P, host: "127.0.0.1", port: 0, staticDir: root, pj: FAKE_PJ, retryMs: 50 });
+  const running = await startServer({ projects: [P], host: "127.0.0.1", port: 0, staticDir: root, pj: FAKE_PJ, retryMs: 50 });
   const ws = new WebSocket(`ws://127.0.0.1:${running.port}/ws`, { headers: { cookie: `lp_web_${running.port}=${running.token}`, origin: `http://127.0.0.1:${running.port}` } });
   try {
     const messages: ServerMessage[] = [];
@@ -191,7 +192,7 @@ test("--allow-host で足した名前の Host と、その名前の Origin を�
   const fake = await fakePjDir();
   const root = await mkdtemp(join(tmpdir(), "web-static-"));
   await writeFile(join(root, "index.html"), "x");
-  const running = await startServer({ project: P, host: "127.0.0.1", port: 0, allowHosts: ["mac.example.ts.net"], staticDir: root, pj: FAKE_PJ, retryMs: 50 });
+  const running = await startServer({ projects: [P], host: "127.0.0.1", port: 0, allowHosts: ["mac.example.ts.net"], staticDir: root, pj: FAKE_PJ, retryMs: 50 });
   const cookie = `lp_web_${running.port}=${running.token}`;
   try {
     assert.equal((await get(running.port, "/", { cookie, host: "mac.example.ts.net" })).status, 200);
@@ -232,11 +233,18 @@ test("ブラウザからの答えを pj answer --value に渡し、結果を返�
   await writeFile(join(root, "index.html"), "x");
   await fake.script("ls.1.sh", `echo ${json(listing([thread("t001"), thread("t002")]))}`);
   await fake.script("answer.2.sh", "echo 't002 の質問は回答済みです' >&2; exit 1");
-  const running = await startServer({ project: P, host: "127.0.0.1", port: 0, staticDir: root, pj: FAKE_PJ, retryMs: 50 });
+  const running = await startServer({ projects: [P], host: "127.0.0.1", port: 0, staticDir: root, pj: FAKE_PJ, retryMs: 50 });
   const ws = new WebSocket(`ws://127.0.0.1:${running.port}/ws`, { headers: { cookie: `lp_web_${running.port}=${running.token}`, origin: `http://127.0.0.1:${running.port}` } });
   try {
-    const first = await new Promise<ServerMessage>((resolve) => ws.once("message", (data) => resolve(JSON.parse(String(data)))));
-    assert.equal(first.type, "listing");
+    // つないだ時点の一覧が届く（= サーバーが一覧を読めている）のを待つ
+    await new Promise<void>((resolve) => {
+      const onMessage = (data: unknown) => {
+        if ((JSON.parse(String(data)) as ServerMessage).type !== "listing") return;
+        ws.off("message", onMessage);
+        resolve();
+      };
+      ws.on("message", onMessage);
+    });
     const answers = async () => (await fake.calls()).filter((line) => !line.startsWith("ls "));
     assert.deepEqual(await ask(ws, { type: "answer", requestId: "r1", project: P, id: "t001", value: "A。右にする" }), { type: "answerResult", requestId: "r1", ok: true });
     assert.deepEqual(await answers(), [`answer ${P} t001 --value A。右にする`]);
@@ -277,6 +285,82 @@ test("Origin か合言葉が違う相手は WebSocket をつなげないので�
     assert.equal((await get(port, `/?type=answer&id=t001&value=A`, { cookie })).status, 200);
     assert.equal((await get(port, "/ws", { cookie }, "POST")).status, 405);
     assert.deepEqual(await calls(), [`ls ${P} --json --watch`]);
+  } finally {
+    await done();
+  }
+});
+
+// 2 つの project（P と Q）でサーバーを動かし、WebSocket を 1 本つないで、届いた通をためる
+async function setupTwo(scripts: Record<string, string>) {
+  const fake = await fakePjDir();
+  const root = await mkdtemp(join(tmpdir(), "web-static-"));
+  await writeFile(join(root, "index.html"), "x");
+  for (const [name, body] of Object.entries(scripts)) await fake.script(name, body);
+  const running = await startServer({ projects: [P, Q], host: "127.0.0.1", port: 0, staticDir: root, pj: FAKE_PJ, retryMs: 50 });
+  const ws = new WebSocket(`ws://127.0.0.1:${running.port}/ws`, { headers: { cookie: `lp_web_${running.port}=${running.token}`, origin: `http://127.0.0.1:${running.port}` } });
+  const messages: ServerMessage[] = [];
+  ws.on("message", (data) => messages.push(JSON.parse(String(data))));
+  // project ごとの、届いた一覧の thread の id の並び
+  const listings = (project: string) => messages.flatMap((m) => (m.type === "listing" && m.project === project ? [m.listing.threads.map((t) => t.id).join(",")] : []));
+  const errors = (project: string) => messages.flatMap((m) => (m.type === "listError" && m.project === project ? [m.message] : []));
+  const done = async () => {
+    ws.terminate();
+    await running.close();
+    await fake.remove();
+    await rm(root, { recursive: true });
+  };
+  return { ...fake, ws, messages, listings, errors, done };
+}
+
+test("project を 2 つ渡すと、project ごとに pj ls を 1 本ずつ流し、並びと、それぞれの一覧を送る。何も起きていない間は pj を呼ばない", async () => {
+  const { messages, listings, calls, done } = await setupTwo({
+    "ls@p.1.sh": `echo ${json(listing([thread("t001"), thread("t002")]))}`,
+    "ls@q.1.sh": `echo ${json(listing([thread("t001", { title: "q の t001" })], Q))}`,
+  });
+  try {
+    await until(() => listings(P).length === 1 && listings(Q).length === 1, "2 つの project の一覧");
+    assert.deepEqual(messages[0], { type: "projects", projects: [P, Q] });
+    assert.deepEqual(listings(P), ["t001,t002"]);
+    assert.deepEqual(listings(Q), ["t001"]);
+    // 一覧に変化が無い間、周期的に pj を呼ばない（子のプロセスは project ごとに 1 本のまま）
+    await new Promise((r) => setTimeout(r, 400));
+    assert.deepEqual((await calls()).sort(), [`ls ${P} --json --watch`, `ls ${Q} --json --watch`]);
+  } finally {
+    await done();
+  }
+});
+
+test("片方の project の pj ls が終わっても、もう片方の一覧は流れ続ける。理由は終わった project にだけ付き、つなぎ直す", async () => {
+  const { listings, errors, done } = await setupTwo({
+    "ls@p.1.sh": [`echo ${json(listing([thread("t001")]))}`, "echo 'host から変化を受けられません' >&2", "exit 1"].join("\n"),
+    "ls@p.2.sh": ["/bin/sleep 0.3", `echo ${json(listing([thread("t001"), thread("t002")]))}`].join("\n"),
+    "ls@q.1.sh": [`echo ${json(listing([thread("t001")], Q))}`, "/bin/sleep 0.15", `echo ${json(listing([thread("t001"), thread("t003")], Q))}`].join("\n"),
+  });
+  try {
+    await until(() => errors(P).some((e) => e.startsWith("pj ls が終わりました（host から変化を受けられません）")), "P の終わった理由");
+    await until(() => listings(Q).includes("t001,t003"), "P が終わっている間の Q の変化");
+    assert.deepEqual(errors(Q).filter(Boolean), [], "Q には理由が付かない（届くのは、一覧のたびの空の理由だけ）");
+    await until(() => listings(P).includes("t001,t002"), "P のつなぎ直した後の一覧");
+    assert.equal(errors(P).at(-1), "");
+  } finally {
+    await done();
+  }
+});
+
+test("2 つの project に同じ id の thread があっても、答えは選んだ project の pj answer に渡る", async () => {
+  const { ws, listings, calls, done } = await setupTwo({
+    "ls@p.1.sh": `echo ${json(listing([thread("t001"), thread("t002")]))}`,
+    "ls@q.1.sh": `echo ${json(listing([thread("t001")], Q))}`,
+  });
+  try {
+    await until(() => listings(P).length === 1 && listings(Q).length === 1, "2 つの project の一覧");
+    assert.deepEqual(await ask(ws, { type: "answer", requestId: "r1", project: Q, id: "t001", value: "A" }), { type: "answerResult", requestId: "r1", ok: true });
+    assert.deepEqual(await ask(ws, { type: "answer", requestId: "r2", project: P, id: "t001", value: "B" }), { type: "answerResult", requestId: "r2", ok: true });
+    // P にだけある id を Q へは送らない
+    const refused = await ask(ws, { type: "answer", requestId: "r3", project: Q, id: "t002", value: "A" }) as { ok: boolean; error: string };
+    assert.equal(refused.ok, false);
+    assert.match(refused.error, /t002 は一覧にありません/);
+    assert.deepEqual((await calls()).filter((line) => line.startsWith("answer ")), [`answer ${Q} t001 --value A`, `answer ${P} t001 --value B`]);
   } finally {
     await done();
   }

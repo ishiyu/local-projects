@@ -6,7 +6,7 @@ import { TABS, questionCount, questionLabel, tabColorOf } from "../../../core/sr
 import type { ListedThread } from "../shared/protocol.ts";
 import { cardOf, type Card } from "./card.ts";
 import { blocksOf, type Block, type Inline } from "./markdown.ts";
-import { detailTextOf, projectName, rowViewOf } from "./rows.ts";
+import { detailTextOf, projectLabels, rowViewOf } from "./rows.ts";
 import { answerOf, canSend, draftOf, isSending, rowsOf, selectedRow, type Row, type State } from "./store.ts";
 
 export type Handlers = {
@@ -53,19 +53,24 @@ function toneOf(tab: string): string {
   return color === undefined ? "" : ` tone-${color}`;
 }
 
-function Header({ state }: { state: State }): ReactElement {
+// 見出しに出す project の名前（rows.ts の projectLabels）。部品に渡して使う
+type Labels = Record<string, string>;
+
+// ここまでの数なら、上に project の名前を並べる。超えたら数だけ出す（名前は一覧の見出しにある）
+const NAMES_IN_HEADER = 3;
+
+function Header({ state, labels }: { state: State; labels: Labels }): ReactElement {
   const threads = allThreads(state);
   const questions = questionCount(threads.map((t) => ({ question: t.questionText })));
-  const loading = Object.values(state.projects).some(({ listing }) => listing === null);
-  const errors = [state.connectionError, ...Object.entries(state.projects).map(([project, { error }]) => (error === "" ? "" : `${projectName(project)}: ${error}`))].filter(Boolean);
+  const projects = Object.keys(state.projects);
   return h("header", { className: "top" },
     h("div", { className: "top-line" },
       h("h1", null, "Threads"),
-      h("span", { className: "muted" }, Object.keys(state.projects).map(projectName).join(" · ") + (loading ? "（読み込み中）" : "")),
+      h("span", { className: "muted" }, projects.length <= NAMES_IN_HEADER ? projects.map((project) => labels[project]).join(" · ") : `${projects.length} projects`),
       h("span", { className: "spacer" }),
       questions > 0 ? h("span", { className: "questions" }, questionLabel(questions)) : null,
       h("span", { className: "muted count", title: "thread の数" }, String(threads.length))),
-    errors.map((text) => h("p", { key: text, className: "error", role: "alert" }, text)));
+    state.connectionError === "" ? null : h("p", { className: "error", role: "alert" }, state.connectionError));
 }
 
 function Tabs({ state, on }: { state: State; on: Handlers }): ReactElement {
@@ -93,24 +98,30 @@ function RowItem({ row, selected, sent, now, on }: { row: Row; selected: boolean
       view.note === "" ? null : h("span", { className: `note${view.noteIsQuestion ? " note-question" : ""}` }, view.note)));
 }
 
-function List({ state, now, on }: { state: State; now: number; on: Handlers }): ReactElement {
-  const rows = rowsOf(state);
-  const total = allThreads(state).length;
-  const loading = Object.keys(state.projects).length === 0 || Object.values(state.projects).some(({ listing }) => listing === null);
-  if (rows.length === 0) {
-    return h("p", { className: "muted empty-list" }, loading ? "読み込み中…" : total === 0 ? "thread はまだありません" : `${state.tab}の thread はありません`);
+function List({ state, labels, now, on }: { state: State; labels: Labels; now: number; on: Handlers }): ReactElement {
+  const groupsOf = new Map(sectionsOf(rowsOf(state)).map(({ project, groups }) => [project, groups]));
+  // いまのタブに行がある project と、一覧をまだ読めていない・理由が出ている project を、サーバーが送った並びのまま出す。
+  // 理由は、その project の見出しに出す（1 つの project の pj ls が終わっても、ほかの project の行は出たまま）
+  const shown = Object.entries(state.projects).filter(([project, { listing, error }]) => groupsOf.has(project) || listing === null || error !== "");
+  if (shown.length === 0) {
+    const none = Object.keys(state.projects).length === 0;
+    return h("p", { className: "muted empty-list" }, none ? "読み込み中…" : allThreads(state).length === 0 ? "thread はまだありません" : `${state.tab}の thread はありません`);
   }
   return h("div", { className: "sections", role: "listbox", "aria-label": `${state.tab}の thread` },
-    sectionsOf(rows).map(({ project, groups }) =>
-      h("section", { key: project, className: "project" },
-        h("h2", { title: project }, projectName(project),
+    shown.map(([project, { listing, error }]) => {
+      const groups = groupsOf.get(project) ?? [];
+      return h("section", { key: project, className: "project" },
+        h("h2", { title: project }, labels[project],
           h("span", { className: "muted" }, ` ${groups.reduce((n, g) => n + g.rows.length, 0)}`)),
-        state.projects[project]?.listing?.umbrella ? h("p", { className: "umbrella muted" }, state.projects[project].listing?.umbrella) : null,
+        listing?.umbrella ? h("p", { className: "umbrella muted" }, listing.umbrella) : null,
+        error === "" ? null : h("p", { className: "error project-error", role: "alert" }, error),
+        listing === null && error === "" ? h("p", { className: "muted project-loading" }, "読み込み中…") : null,
         groups.map(({ group, tab, rows: groupRows }) =>
           h("div", { key: group, className: "group" },
             h("h3", null, h("span", { className: `dot${toneOf(tab)}`, "aria-hidden": true }, "●"), ` ${group} ${groupRows.length}`),
             h("ul", null, groupRows.map((row) =>
-              h(RowItem, { key: row.key, row, selected: row.key === state.selected, sent: answerOf(state, row)?.kind === "sent", now, on }))))))));
+              h(RowItem, { key: row.key, row, selected: row.key === state.selected, sent: answerOf(state, row)?.kind === "sent", now, on }))))));
+    }));
 }
 
 function inlines(children: Inline[]): ReactNode[] {
@@ -206,7 +217,7 @@ function AnswerBox({ state, row, on }: { state: State; row: Row; on: Handlers })
       h("button", { type: "submit", className: "send", disabled: !canSend(state, row) }, "送る")));
 }
 
-function Detail({ state, on }: { state: State; on: Handlers }): ReactElement {
+function Detail({ state, labels, on }: { state: State; labels: Labels; on: Handlers }): ReactElement {
   const row = selectedRow(state);
   if (row === null) return h("section", { className: "detail" }, h("p", { className: "muted" }, "行を選ぶと、ここに質問か最後の報告が出ます"));
   const { thread } = row;
@@ -215,7 +226,7 @@ function Detail({ state, on }: { state: State; on: Handlers }): ReactElement {
     h("div", { className: "detail-body", "aria-live": "polite" },
       h("div", { className: "detail-head" },
         h("h2", null, thread.title ?? "（題名なし）"),
-        h("p", { className: "muted" }, [projectName(row.project), thread.id, thread.group, thread.model ?? ""].filter(Boolean).join(" · "))),
+        h("p", { className: "muted" }, [labels[row.project], thread.id, thread.group, thread.model ?? ""].filter(Boolean).join(" · "))),
       thread.opensDetail ? null : h("p", { className: "hint" }, "この行は thread の画面で見るものです（この画面からは、まだ開けません）"),
       thread.questionPending ? h("p", { className: "hint" }, "coordinator が質問を準備中です") : null,
       detail.kind === "question" ? h(CardView, { card: cardOf(detail.text) }) : h(Markdown, { text: detail.text })),
@@ -224,10 +235,11 @@ function Detail({ state, on }: { state: State; on: Handlers }): ReactElement {
 }
 
 export function App({ state, now, on }: { state: State; now: number; on: Handlers }): ReactElement {
+  const labels = projectLabels(Object.keys(state.projects));
   return h("div", { className: "app" },
-    h(Header, { state }),
+    h(Header, { state, labels }),
     h("div", { className: "panes" },
-      h("nav", { className: "list" }, h(Tabs, { state, on }), h(List, { state, now, on }),
+      h("nav", { className: "list" }, h(Tabs, { state, on }), h(List, { state, labels, now, on }),
         h("p", { className: "keys muted" }, "↑↓ 選ぶ　←→ タブ　Enter 回答欄へ")),
-      h(Detail, { state, on })));
+      h(Detail, { state, labels, on })));
 }

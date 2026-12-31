@@ -38,6 +38,8 @@ export type Listing = {
 
 // サーバー → ブラウザ
 export type ServerMessage =
+  // 一覧に出す project のフォルダの並び（起動の引数の順）。つないだ時点で最初に送る
+  | { type: "projects"; projects: string[] }
   // pj ls --json --watch が出した 1 行。project は project のフォルダ（複数の project を並べるときの見分け）
   | { type: "listing"; project: string; listing: Listing }
   // pj ls の stderr の最後の 1 行か、pj ls が終わった理由。空なら消す

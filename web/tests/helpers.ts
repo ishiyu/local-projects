@@ -8,6 +8,8 @@ import type { Listing, ListedThread } from "../src/shared/protocol.ts";
 
 export const FAKE_PJ = fileURLToPath(new URL("./fixtures/fake-pj", import.meta.url));
 export const P = "/repo/.local/local-projects/p";
+// 2 つ目の project（フォルダの名前が P と違う）
+export const Q = "/repo/.local/local-projects/q";
 
 export const thread = (id: string, over: Partial<ListedThread> = {}): ListedThread => ({
   id, title: `${id} の題名`, model: null, startedAt: "2026-12-05T00:00:00Z", tab: "要対応", group: "あなた待ち", terminal: null, status: null,
