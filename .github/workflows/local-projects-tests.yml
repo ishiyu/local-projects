@@ -103,6 +103,36 @@ jobs:
       - name: TUI のテスト
         run: node --test tui/tests/*.test.ts
 
+  # ブラウザの一覧（web/）のテスト。偽の pj で動く Web サーバー（待ち受け方・Host・Origin・合言葉の確かめ）と、
+  # node で描いて確かめる画面の部品。型の検査（web/tsconfig.json と web/tsconfig.client.json の対象）と、画面の build も
+  # この job で流す。node と bash だけで動くので Linux で、選び方に依らず毎回流す
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # node と pnpm を repo の直下の package.json の devEngines の版で入れる。bun は使わない。依存は後の step で入れる
+      - uses: pnpm/setup@v3
+        with:
+          install: false
+          runtime: node
+      - name: web の依存を入れる
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+      - name: web の型の検査の対象
+        working-directory: web
+        run: |
+          pnpm exec tsc --listFilesOnly | grep -v /node_modules/
+          pnpm exec tsc --listFilesOnly -p tsconfig.client.json | grep -v /node_modules/
+      - name: web の型の検査
+        working-directory: web
+        run: pnpm typecheck
+      - name: web の画面の build
+        working-directory: web
+        run: pnpm build
+      - name: web のテスト
+        run: node --test web/tests/*.test.ts
+
   # 中核の bin の TypeScript（core/tsconfig.json の対象）と host・agent の実装・監視の部品（host/tsconfig.json・agent/tsconfig.json・
   # monitor/tsconfig.json の対象）の型の検査。
   # 選び方に依らず毎回流す
