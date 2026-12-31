@@ -12,7 +12,7 @@ export type State = {
   connected: boolean;
   // つながらない・切れた理由（無ければ空）
   connectionError: string;
-  // project のフォルダごとの一覧。届いた順
+  // project のフォルダごとの一覧。サーバーが送った並び（起動の引数の順）
   projects: Record<string, ProjectState>;
   // 選んでいるタブ。開いたときは先頭（user が動かないと進まない thread）
   tab: string;
@@ -40,7 +40,7 @@ export function rowKey(project: string, id: string): string {
 
 export type Row = { key: string; project: string; thread: ListedThread };
 
-// 選んでいるタブの行。project は届いた順、project の中は pj ls が出した順のまま
+// 選んでいるタブの行。project はサーバーが送った並び、project の中は pj ls が出した順のまま
 export function rowsOf(state: State, tab = state.tab): Row[] {
   const rows: Row[] = [];
   for (const [project, { listing }] of Object.entries(state.projects)) {
@@ -64,6 +64,12 @@ function settled(state: State): State {
 
 export function applyMessage(state: State, message: ServerMessage, now = Date.now()): State {
   if (message.type === "answerResult") return finishSend(state, message, now);
+  if (message.type === "projects") {
+    // サーバーが決めた並び（起動の引数の順）にそろえる。もう届いている一覧は残し、並びに無い project は消す
+    const projects: Record<string, ProjectState> = {};
+    for (const project of message.projects) projects[project] = state.projects[project] ?? { listing: null, error: "" };
+    return settled({ ...state, projects });
+  }
   const before = state.projects[message.project] ?? { listing: null, error: "" };
   const after: ProjectState = message.type === "listing"
     ? { ...before, listing: message.listing }

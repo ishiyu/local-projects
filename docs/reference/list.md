@@ -33,17 +33,18 @@ thread が needs-you・blocked を報告してから coordinator が質問のフ
 
 ```
 pnpm -C web install
-node web/src/main.ts <project のフォルダ> [--port <番号>] [--host <アドレス>] [--allow-host <Host の値>]...
+node web/src/main.ts <project のフォルダ>... [--port <番号>] [--host <アドレス>] [--allow-host <Host の値>]...
 ```
 
 - 起動すると、合言葉つきの URL を stdout に 1 行出す（`http://127.0.0.1:4310/?token=…`）。この URL をブラウザで開く
 - node は 22.18 以上（`.ts` をそのまま動かす）。依存は `web/package.json` で版を固定し、`web/pnpm-lock.yaml` を git に入れている
-- 一覧と thread の状態は、TUI と同じく中核の `pj ls <project のフォルダ> --json --watch` を子のプロセスとして 1 本流して受ける（`web/src/server/list-stream.ts`）。hc・Herdr・Tern の CLI と、thread のファイル・`project.json` の置き場所の決まりには直接触らない（入口が、渡されたフォルダに `project.json` があるかを 1 回見るだけ。`web/tests/boundaries.test.ts` がコードを検索して守る）
+- project のフォルダは 1 つ以上渡す。2 つ以上渡すと、1 つの画面に project ごとの見出しで並べる（下の「複数の project を並べる」）
+- 一覧と thread の状態は、TUI と同じく中核の `pj ls <project のフォルダ> --json --watch` を、project ごとに子のプロセスとして 1 本流して受ける（`web/src/server/list-stream.ts`）。hc・Herdr・Tern の CLI と、thread のファイル・`project.json` の置き場所の決まりには直接触らない（入口が、渡されたフォルダに `project.json` があるかを 1 回見るだけ。`web/tests/boundaries.test.ts` がコードを検索して守る）
 - `pj ls` の stderr の最後の 1 行を画面に出し、次の一覧の行を受けたら消す。`pj ls` が終わったら、理由を出して 2 秒後につなぎ直す。ブラウザとサーバーのつながりが切れたときも、ブラウザが 2 秒後につなぎ直す
 - 画面（`web/src/client/`）は React で書き、Vite で build する。成果物（`web/dist/`）は git に入れず、起動のときに、無いか元より古ければ作る（`web/src/server/build.ts`）。部品は `React.createElement` で書き（JSX を使わない）、node のテストがそのまま描いて確かめる
 - どの thread をどのタブ・見出しに入れるかは、`pj ls --json` が決めた値（`tabs`・`tab`・`group`）をそのまま使う。色・ラベル・経過時間などの表示の関数は、中核の `core/src/state.js` をブラウザでもそのまま読み込む（写しを作らない。画面のコードにタブと見出しの名前が無いことを `web/tests/boundaries.test.ts` が守る）
 - 画面は、左に一覧、右に選んだ行の詳細
-  - 上に、project の名前・未回答の質問の数（`質問 N`）・thread の数。`pj ls` の理由と、サーバーとつながらない理由もここに出す
+  - 上に、project の名前（4 つ以上なら数）・未回答の質問の数（`質問 N`）・thread の数。サーバーとつながらない理由もここに出す。`pj ls` の理由は、その project の見出しに出す
   - 左の一覧は、4 つのタブ（要対応・作業中・待ち・対応完了）と数、その下に project の見出し（umbrella があれば添える）、見出し（`group`）ごとの行。開いたときは要対応を選ぶ。数は全部の project の合計
   - 行に出すものは TUI と同じ。1 行目に id・印（「質問」「回答を送信済み」「質問を準備中」）・題名・モデル・最後の報告の時点の context の大きさ・経過時間、2 行目に質問の一言（無ければ報告の要約）。見出しの印（●）の色は、その見出しのタブの色
   - 右の詳細は、選んだ行の題名と、質問の判断カード（下の「判断カードと回答欄」）。質問が無ければ最後の報告の要約
@@ -51,6 +52,15 @@ node web/src/main.ts <project のフォルダ> [--port <番号>] [--host <アド
 - 選んでいた行が一覧から消えるか、ほかのタブへ移ると、いまのタブの先頭の行を選ぶ（TUI と同じ）。行は project のフォルダと id の組で見分ける（id は project をまたぐと重なる）
 - 経過時間の表示は 30 秒ごとに描き直して進める
 - 幅が狭い画面（720px 未満）では、一覧を上、詳細を下に置く
+
+### 複数の project を並べる
+
+- 起動の引数で project のフォルダを 2 つ以上渡す。渡した順に並び、同じフォルダを 2 回渡しても 1 つになる。project を自分で探すことはしない（起動した後に開いた project は、起動し直して渡す）
+- project ごとに `pj ls --json --watch` を 1 本ずつ流す。一覧に変化が無い間、周期的に `pj` を呼ぶことはしない（子のプロセスは project ごとに 1 本のまま）
+- 1 つの project の `pj ls` が終わっても、ほかの project の一覧は流れ続ける。終わった理由は、その project の見出しに出し、2 秒後にその project だけつなぎ直す
+- 並べ方は「タブ → project の見出し → 見出し（`group`）→ 行」。タブの数は全部の project の合計。いまのタブに行の無い project は出さない（一覧をまだ読めていない project と、理由が出ている project は、見出しを出す）
+- 行は project のフォルダと id の組で見分ける。thread の id は project ごとの番号なので、2 つの project に同じ id があっても、選ぶ行と答えの送り先を取り違えない（答えは、その行の project の `pj answer` に渡す）
+- 見出しに出す名前は project のフォルダの名前。名前が重なる project には、フォルダを上へたどって最初に違う所の名前を添える（2 つの repo の `main` は「main（yado）」「main（shop）」）。フォルダの置き方の決まりは見ず、パスの違いだけを見る
 
 ### 判断カードと回答欄
 
@@ -84,6 +94,7 @@ WebSocket（`/ws`）で JSON を 1 通ずつ送る。形は `web/src/shared/prot
 
 | 向き | `type` | 中身 |
 |---|---|---|
+| サーバー → ブラウザ | `projects` | 一覧に出す project のフォルダの並び（`projects`。起動の引数の順）。つないだ時点で最初に送る |
 | サーバー → ブラウザ | `listing` | `pj ls --json --watch` が出した 1 行（`listing`）と、project のフォルダ（`project`）。つないだ時点の最新の 1 行をすぐ送る |
 | サーバー → ブラウザ | `listError` | `pj ls` の stderr の最後の 1 行か、`pj ls` が終わった理由（`message`）。空なら消す |
 | ブラウザ → サーバー | `answer` | 回答欄の文（`value`）を、`project` の thread（`id`）への答えとして送る。`requestId` は結果と突き合わせる値 |

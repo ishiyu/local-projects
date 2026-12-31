@@ -3,9 +3,8 @@ import assert from "node:assert/strict";
 import { TABS } from "../../core/src/state.js";
 import { applyKey } from "../src/client/keys.ts";
 import { applyConnection, applyMessage, INITIAL, moveRow, moveTab, rowKey, rowsOf, selectRow, selectTab, selectedRow, type State } from "../src/client/store.ts";
-import { P, listing, thread } from "./helpers.ts";
+import { P, Q, listing, thread } from "./helpers.ts";
 
-const Q = "/repo/.local/local-projects/q";
 const threads = [
   thread("t005", { group: "許可待ち" }),
   thread("t003"),
@@ -108,4 +107,21 @@ test("入力欄で打っている間と、修飾キーを押している間は�
   assert.equal(applyKey(state, { key: "l", ctrlKey: true }), null);
   assert.equal(applyKey(state, { key: "ArrowLeft", metaKey: true }), null);
   assert.equal(applyKey(state, { key: "ArrowLeft", altKey: true }), null);
+});
+
+test("project の並びはサーバーが送った順にそろえる。一覧が逆の順に届いても変わらず、並びに無い project は消える", () => {
+  let state = applyMessage(INITIAL, { type: "projects", projects: [P, Q] });
+  assert.deepEqual(Object.keys(state.projects), [P, Q]);
+  assert.deepEqual(state.projects[Q], { listing: null, error: "" });
+  state = applyMessage(state, { type: "listing", project: Q, listing: listing([thread("t001")], Q) });
+  state = applyMessage(state, { type: "listing", project: P, listing: listing([thread("t001")]) });
+  assert.deepEqual(rowsOf(state).map((row) => row.project), [P, Q]);
+  // つなぎ直して並びがもう一度届いても、届いている一覧は残す
+  state = applyMessage(state, { type: "projects", projects: [Q, P] });
+  assert.deepEqual(rowsOf(state).map((row) => row.project), [Q, P]);
+  // サーバーを 1 つの project で起動し直した
+  state = selectRow(state, rowKey(P, "t001"));
+  state = applyMessage(state, { type: "projects", projects: [Q] });
+  assert.deepEqual(Object.keys(state.projects), [Q]);
+  assert.equal(selectedRow(state)?.project, Q, "消えた project の行を選んでいたら、残った先頭の行へ");
 });

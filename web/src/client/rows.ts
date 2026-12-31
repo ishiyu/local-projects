@@ -49,3 +49,27 @@ export function detailTextOf(thread: ListedThread): { kind: "question" | "summar
 export function projectName(project: string): string {
   return project.split("/").filter(Boolean).pop() ?? project;
 }
+
+// 並べる project の、見出しに出す名前。フォルダの名前が重なる project には、フォルダを上へたどって最初に違う所の名前を添える
+// （例: 2 つの repo の同じ名前の project は「main（yado）」「main（shop）」）。フォルダの置き方の決まりは知らず、パスの違いだけを見る
+export function projectLabels(projects: string[]): Record<string, string> {
+  const labels: Record<string, string> = {};
+  const parts = (project: string) => project.split("/").filter(Boolean).reverse();
+  for (const project of projects) {
+    const name = projectName(project);
+    const same = projects.filter((other) => projectName(other) === name);
+    if (same.length === 1) {
+      labels[project] = name;
+      continue;
+    }
+    const mine = parts(project);
+    // 上へ 1 つずつたどり、同じ名前の project の間で全部が違う所を探す
+    let hint: string | undefined;
+    for (let depth = 1; depth < mine.length && hint === undefined; depth++) {
+      const at = same.map((other) => parts(other)[depth]);
+      if (new Set(at).size === same.length) hint = mine[depth];
+    }
+    labels[project] = hint === undefined ? project : `${name}（${hint}）`;
+  }
+  return labels;
+}

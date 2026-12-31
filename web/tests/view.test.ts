@@ -2,10 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { detailTextOf, projectName, rowViewOf } from "../src/client/rows.ts";
+import { detailTextOf, projectLabels, projectName, rowViewOf } from "../src/client/rows.ts";
 import { applyConnection, applyMessage, INITIAL, selectRow, selectTab, setDraft, startSend, rowKey, rowsOf, type Row, type State } from "../src/client/store.ts";
 import { App, Markdown, sectionsOf, tabCountsOf } from "../src/client/view.ts";
-import { P, listing, thread } from "./helpers.ts";
+import { P, Q, listing, thread } from "./helpers.ts";
 
 const NOW = Date.parse("2026-12-05T03:00:00Z");
 const on = { selectTab: () => {}, selectRow: () => {}, setDraft: () => {}, choose: () => {}, send: () => {} };
@@ -108,12 +108,64 @@ test("右の枠には、選んだ行の題名と、質問の判断カードか�
   assert.match(render(selectTab(loaded(), "待ち")), /行を選ぶと、ここに質問か最後の報告が出ます/);
 });
 
-test("つながらない理由と、project ごとの一覧の理由を上に出す", () => {
+test("つながらない理由は上に、project の一覧の理由は、その project の見出しに出す", () => {
   let state = applyMessage(loaded(), { type: "listError", project: P, message: "pj ls が終わりました" });
   state = applyConnection(state, false, "サーバーとのつながりが切れました。つなぎ直しています");
   const html = render(state);
-  assert.match(html, /role="alert">サーバーとのつながりが切れました/);
-  assert.match(html, /role="alert">p: pj ls が終わりました/);
+  assert.match(html, /<header class="top">.*role="alert">サーバーとのつながりが切れました.*<\/header>/);
+  assert.match(html, /<h2 title="[^"]*\/p">p<span class="muted"> 3<\/span><\/h2>.*?<p class="error project-error" role="alert">pj ls が終わりました<\/p>/);
+  assert.ok(!/<header class="top">.*pj ls が終わりました.*<\/header>/.test(html));
+});
+
+test("2 つの project は、タブの下に project の見出しで分けて並べる。タブの数は合計", () => {
+  let state = applyMessage(applyConnection(INITIAL, true), { type: "projects", projects: [P, Q] });
+  // Q の一覧が先に届いても、見出しはサーバーが送った並び（P が先）
+  state = applyMessage(state, { type: "listing", project: Q, listing: listing([thread("t001", { title: "q の t001" }), thread("t009", { tab: "作業中", group: "作業中" })], Q) });
+  const half = render(state);
+  assert.match(half, /<h2 title="[^"]*\/p">p<span class="muted"> 0<\/span><\/h2><p class="muted project-loading">読み込み中…<\/p>/, "まだ届いていない project は、見出しと読み込み中を出す");
+  state = applyMessage(state, { type: "listing", project: P, listing: listing(threads) });
+  const html = render(state);
+  assert.deepEqual(tabCountsOf(state), { 要対応: 4, 作業中: 2, 待ち: 0, 対応完了: 1 });
+  assert.match(html, /role="tab" aria-selected="true"[^>]*>要対応<span class="tab-count">4<\/span>/);
+  assert.equal(count(html, /<section class="project">/g), 2);
+  assert.ok(html.indexOf('<h2 title="/repo/.local/local-projects/p">p<span class="muted"> 3</span>') < html.indexOf('<h2 title="/repo/.local/local-projects/q">q<span class="muted"> 1</span>'));
+  assert.equal(count(html, /role="option"/g), 4);
+  assert.match(html, /<span class="muted">p · q<\/span>/);
+  // 同じ id の行が 2 つあり、選んでいるのは 1 つだけ
+  assert.equal(count(html, /<span class="id">t001<\/span>/g), 1, "P の t001 は対応完了のタブ");
+  const both = render(selectTab(applyMessage(state, { type: "listing", project: P, listing: listing([thread("t001")]) }), "要対応"));
+  assert.equal(count(both, /<span class="id">t001<\/span>/g), 2);
+  assert.equal(count(both, /role="option" aria-selected="true"/g), 1);
+  const q = render(selectRow(applyMessage(state, { type: "listing", project: P, listing: listing([thread("t001")]) }), rowKey(Q, "t001")));
+  assert.match(q, /<div class="detail-head"><h2>q の t001<\/h2><p class="muted">q · t001 · あなた待ち<\/p>/);
+});
+
+test("いまのタブに行の無い project は出さない。ただし理由が出ている project は、見出しと理由を出す（ほかの project の行は出たまま）", () => {
+  let state = applyMessage(applyConnection(INITIAL, true), { type: "projects", projects: [P, Q] });
+  state = applyMessage(state, { type: "listing", project: P, listing: listing(threads) });
+  state = applyMessage(state, { type: "listing", project: Q, listing: listing([thread("t009", { tab: "作業中", group: "作業中" })], Q) });
+  const plain = render(state);
+  assert.equal(count(plain, /<section class="project">/g), 1, "要対応に行の無い Q は出さない");
+  state = applyMessage(state, { type: "listError", project: Q, message: "pj ls が終わりました（host から変化を受けられません）" });
+  const html = render(state);
+  assert.equal(count(html, /<section class="project">/g), 2);
+  assert.match(html, /<h2 title="[^"]*\/q">q<span class="muted"> 0<\/span><\/h2><p class="error project-error" role="alert">pj ls が終わりました（host から変化を受けられません）<\/p><\/section>/);
+  assert.equal(count(html, /role="option"/g), 3, "P の行は出たまま");
+});
+
+test("フォルダの名前が重なる project は、上のフォルダで最初に違う所の名前を添えて見分ける", () => {
+  assert.deepEqual(projectLabels([P, Q]), { [P]: "p", [Q]: "q" });
+  const a = "/src/github.com/acme/yado/.local/local-projects/main";
+  const b = "/src/github.com/acme/shop/.local/local-projects/main";
+  const c = "/src/github.com/acme/shop/.local/local-projects/web";
+  assert.deepEqual(projectLabels([a, b, c]), { [a]: "main（yado）", [b]: "main（shop）", [c]: "web" });
+  assert.deepEqual(projectLabels(["/x/main", "/x/main"]), { "/x/main": "/x/main" });
+  let state = applyMessage(applyConnection(INITIAL, true), { type: "projects", projects: [a, b] });
+  state = applyMessage(state, { type: "listing", project: a, listing: listing([thread("t001")], a) });
+  assert.match(render(state), />main（yado）<span class="muted"> 1<\/span><\/h2>/);
+  // 4 つ以上は、上には数だけ出す
+  const many = applyMessage(applyConnection(INITIAL, true), { type: "projects", projects: [a, b, c, P] });
+  assert.match(render(many), /<span class="muted">4 projects<\/span>/);
 });
 
 test("判断カードは、聞きたいことと推奨を先に出し、案を並べ、残りの節を畳んで置く", () => {

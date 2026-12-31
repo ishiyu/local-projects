@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 # web/tests のテストが使う偽の pj（tui/tests/fixtures/fake-pj と同じ作り）。呼ばれた引数を $FAKE_PJ_DIR/calls に 1 行で足し、
 # そのサブコマンドの n 回目（1 始まり）の振る舞いを $FAKE_PJ_DIR/<サブコマンド>.<n>.sh から読む（source する）。
+# project ごとに振る舞いを分けるときは $FAKE_PJ_DIR/<サブコマンド>@<project のフォルダの名前>.<n>.sh に書く
+# （n は、その project へのそのサブコマンドの n 回目。あれば、こちらを先に読む）。
 # 無ければ ls は止められるまで終わらず（--watch の形）、ほかは 0 で終わる
 set -euo pipefail
 dir="$FAKE_PJ_DIR"
 printf '%s\n' "$*" >> "$dir/calls"
+name="${2:-}"
+name="${name##*/}"
 n="$(grep -c "^$1 " "$dir/calls")"
-script="$dir/$1.$n.sh"
+m="$(grep -c "^$1 ${2:-} " "$dir/calls" || true)"
+script="$dir/$1@$name.$m.sh"
+if [[ ! -f "$script" ]]; then script="$dir/$1.$n.sh"; fi
 if [[ -f "$script" ]]; then
   # shellcheck source=/dev/null
   source "$script"
